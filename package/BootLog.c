@@ -76,7 +76,7 @@ static uint8_t gChunk[kLogChunkBlocks * kLogBlock] __attribute__((aligned(4096))
 
 static void boot_log_sleep_ms(uint32_t ms) {
     uint64_t deadline = 0;
-    clock_interval_to_deadline(ms, kMillisecondScale, &deadline);
+    clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
     assert_wait_deadline((event_t)&gOpen, THREAD_UNINT, deadline);
     thread_block(THREAD_CONTINUE_NULL);
 }
