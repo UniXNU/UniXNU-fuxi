@@ -100,17 +100,19 @@ enum {
     FUXI_ADC5_WIFI_SID             = 7u, FUXI_ADC5_WIFI_CH      = 0x4du,
     FUXI_ADC5_SENSOR_COUNT         = 10u,
 
-    /* Validity bitmask (lower 5 bits keep 1:1 ABI with ShengBattery telemetry). */
-    SHENG_ADC5_BIT_QUIET           = 1u << 0, /* pm8550_msm_therm */
-    SHENG_ADC5_BIT_CPU             = 1u << 1, /* pmk8550_xo_therm */
-    SHENG_ADC5_BIT_WIFI            = 1u << 2, /* pm8550b_wifi_therm */
-    SHENG_ADC5_BIT_CHG0            = 1u << 3, /* pm8550_charger_therm0 */
-    SHENG_ADC5_BIT_USB             = 1u << 4, /* pm8550b_usb_therm */
-    FUXI_ADC5_BIT_WLS              = 1u << 5, /* pm8550b_wls_therm */
-    FUXI_ADC5_BIT_CAM_FLASH        = 1u << 6, /* pm8550_cam_flash_therm */
-    FUXI_ADC5_BIT_WLAN             = 1u << 7, /* pm8550_wlan_therm */
-    FUXI_ADC5_BIT_PA1              = 1u << 8, /* pm8550_pa_therm_1 */
-    FUXI_ADC5_BIT_REAR_TOF         = 1u << 9, /* pm8550_rear_tof_therm */
+    /* Validity bitmask (lower 5 bits keep 1:1 ABI with ShengBattery telemetry).
+     * Per official dts_fuxi-sm8550.dtsi: pm8550_wlan_therm (0x146) is cpu_therm;
+     * pmk8550_xo_therm (0x044) is kept separate as FUXI_ADC5_BIT_XO / xo_mc for MiCode 78/80 C trips. */
+    SHENG_ADC5_BIT_QUIET           = 1u << 0, /* pm8550_msm_therm (0x144) */
+    SHENG_ADC5_BIT_CPU             = 1u << 1, /* pm8550_wlan_therm / cpu_therm (0x146) */
+    SHENG_ADC5_BIT_WIFI            = 1u << 2, /* pm8550b_wifi_therm (0x74d) */
+    SHENG_ADC5_BIT_CHG0            = 1u << 3, /* pm8550_charger_therm0 (0x149) */
+    SHENG_ADC5_BIT_USB             = 1u << 4, /* pm8550b_usb_therm (0x747) */
+    FUXI_ADC5_BIT_WLS              = 1u << 5, /* pm8550b_wls_therm (0x749) */
+    FUXI_ADC5_BIT_CAM_FLASH        = 1u << 6, /* pm8550_cam_flash_therm (0x145) */
+    FUXI_ADC5_BIT_XO               = 1u << 7, /* pmk8550_xo_therm (0x044) */
+    FUXI_ADC5_BIT_PA1              = 1u << 8, /* pm8550_pa_therm_1 (0x147) */
+    FUXI_ADC5_BIT_REAR_TOF         = 1u << 9, /* pm8550_rear_tof_therm (0x148) */
     SHENG_ADC5_MASK_VIRTUAL        = SHENG_ADC5_BIT_QUIET | SHENG_ADC5_BIT_CPU |
                                      SHENG_ADC5_BIT_WIFI | SHENG_ADC5_BIT_CHG0
 };
@@ -135,13 +137,13 @@ struct sheng_adc5_dev {
 
 struct sheng_adc5_board_therms {
     int32_t quiet_mc;      /* pm8550_msm_therm (0x144) */
-    int32_t cpu_mc;        /* pmk8550_xo_therm (0x044) */
+    int32_t cpu_mc;        /* pm8550_wlan_therm / cpu_therm (0x146) */
     int32_t wifi_mc;       /* pm8550b_wifi_therm (0x74d) */
     int32_t charger0_mc;   /* pm8550_charger_therm0 (0x149) */
     int32_t usb_mc;        /* pm8550b_usb_therm (0x747) */
     int32_t wls_mc;        /* pm8550b_wls_therm (0x749) */
     int32_t cam_flash_mc;  /* pm8550_cam_flash_therm (0x145) */
-    int32_t wlan_mc;       /* pm8550_wlan_therm (0x146) */
+    int32_t xo_mc;         /* pmk8550_xo_therm (0x044) */
     int32_t pa1_mc;        /* pm8550_pa_therm_1 (0x147) */
     int32_t rear_tof_mc;   /* pm8550_rear_tof_therm (0x148) */
     uint32_t valid_mask;
@@ -388,6 +390,16 @@ static inline int sheng_adc5_read_therm_mc(
     return 0;
 }
 
+/* Lightweight single-channel read of pmk8550_xo_therm (SID 0, ch 0x44) for battery-mode thermal polling. */
+static inline int fuxi_adc5_read_xo_mc(
+    const struct sheng_adc5_dev *dev,
+    sheng_adc5_delay_us_fn delay_us,
+    void *delay_ctx,
+    int32_t *xo_mc_out)
+{
+    return sheng_adc5_read_therm_mc(dev, FUXI_ADC5_XO_SID, FUXI_ADC5_XO_CH, delay_us, delay_ctx, xo_mc_out);
+}
+
 /* Sample all 10 Xiaomi 13 (fuxi) board thermistors in one pass. */
 static inline void sheng_adc5_read_board_therms(
     const struct sheng_adc5_dev *dev,
@@ -397,26 +409,26 @@ static inline void sheng_adc5_read_board_therms(
 {
     if (!out) return;
     out->quiet_mc = out->cpu_mc = out->wifi_mc = out->charger0_mc = out->usb_mc = 0;
-    out->wls_mc = out->cam_flash_mc = out->wlan_mc = out->pa1_mc = out->rear_tof_mc = 0;
+    out->wls_mc = out->cam_flash_mc = out->xo_mc = out->pa1_mc = out->rear_tof_mc = 0;
     out->valid_mask = 0u;
     out->faults = 0u;
     if (!dev || !dev->ready) return;
 
     static const struct { uint8_t sid, ch; uint32_t bit; } kChans[FUXI_ADC5_SENSOR_COUNT] SHENG_ADC5_RO_CONST = {
         { FUXI_ADC5_MSM_SID,       FUXI_ADC5_MSM_CH,       SHENG_ADC5_BIT_QUIET    },
-        { FUXI_ADC5_XO_SID,        FUXI_ADC5_XO_CH,        SHENG_ADC5_BIT_CPU      },
+        { FUXI_ADC5_WLAN_SID,      FUXI_ADC5_WLAN_CH,      SHENG_ADC5_BIT_CPU      },
         { FUXI_ADC5_WIFI_SID,      FUXI_ADC5_WIFI_CH,      SHENG_ADC5_BIT_WIFI     },
         { FUXI_ADC5_CHG0_SID,      FUXI_ADC5_CHG0_CH,      SHENG_ADC5_BIT_CHG0     },
         { FUXI_ADC5_USB_SID,       FUXI_ADC5_USB_CH,       SHENG_ADC5_BIT_USB      },
         { FUXI_ADC5_WLS_SID,       FUXI_ADC5_WLS_CH,       FUXI_ADC5_BIT_WLS       },
         { FUXI_ADC5_CAM_FLASH_SID, FUXI_ADC5_CAM_FLASH_CH, FUXI_ADC5_BIT_CAM_FLASH },
-        { FUXI_ADC5_WLAN_SID,      FUXI_ADC5_WLAN_CH,      FUXI_ADC5_BIT_WLAN      },
+        { FUXI_ADC5_XO_SID,        FUXI_ADC5_XO_CH,        FUXI_ADC5_BIT_XO        },
         { FUXI_ADC5_PA1_SID,       FUXI_ADC5_PA1_CH,       FUXI_ADC5_BIT_PA1       },
         { FUXI_ADC5_REAR_TOF_SID,  FUXI_ADC5_REAR_TOF_CH,  FUXI_ADC5_BIT_REAR_TOF  },
     };
     int32_t *dst[FUXI_ADC5_SENSOR_COUNT] = {
         &out->quiet_mc, &out->cpu_mc, &out->wifi_mc, &out->charger0_mc, &out->usb_mc,
-        &out->wls_mc, &out->cam_flash_mc, &out->wlan_mc, &out->pa1_mc, &out->rear_tof_mc,
+        &out->wls_mc, &out->cam_flash_mc, &out->xo_mc, &out->pa1_mc, &out->rear_tof_mc,
     };
     for (unsigned i = 0; i < FUXI_ADC5_SENSOR_COUNT; ++i) {
         int32_t mc = 0;

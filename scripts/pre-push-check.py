@@ -210,6 +210,8 @@ def check_host_tests():
             ('thermal_policy_host', [tests_dir / 'thermal_policy_host.c'], ['-I', pkg]),
             ('thermallevel_host', [tests_dir / 'thermallevel_host.c'], ['-I', pkg]),
             ('battery_snapshot_host', [tests_dir / 'battery_snapshot_host.c', pkg / 'ShengBattmgr.c'], ['-I', pkg]),
+            ('charge_auth_host', [tests_dir / 'charge_auth_host.c', pkg / 'ShengChargeAuth.c'], ['-I', pkg]),
+            ('fuxi_adc5_host', [tests_dir / 'fuxi_adc5_host.c'], ['-I', pkg]),
             ('bindfs_id_host', [tests_dir / 'bindfs_id_host.c'], ['-I', pkg]),
             ('gpu_ifpc_host', [tests_dir / 'gpu_ifpc_host.c'], ['-I', pkg]),
         ]

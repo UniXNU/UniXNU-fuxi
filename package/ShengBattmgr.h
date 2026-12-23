@@ -16,22 +16,24 @@ extern "C" {
 #define SHENG_BATTMGR_OP_BATTERY_SET 0x31u
 #define SHENG_BATTMGR_OP_USB_GET 0x32u
 #define SHENG_BATTMGR_OP_USB_SET 0x33u
+#define SHENG_BATTMGR_OP_WLS_GET 0x34u
 #define SHENG_BATTMGR_OP_BOARD_GET 0x50u
 #define SHENG_BATTMGR_OP_BOARD_SET 0x51u
 #define SHENG_BATTMGR_PROP_THERMAL_LEVEL 10u
-#define SHENG_BATTMGR_PROP_THERMAL_LEVEL_MAX 11u
+#define SHENG_BATTMGR_PROP_THERMAL_FCC_LIMIT 11u /* ADSP thermal_fcc_ua ceiling (uA), NOT level count */
+#define SHENG_BATTMGR_PROP_THERMAL_LEVEL_MAX SHENG_BATTMGR_PROP_THERMAL_FCC_LIMIT
 #define SHENG_BATTMGR_PROP_CHARGE_CURRENT 12u
 #define SHENG_BATTMGR_FCC_MIN_UA 300000u
 #define SHENG_BATTMGR_FCC_DEFAULT_UA 12200000u /* Xiaomi 13 67 W MiPPS max FCC */
 #define SHENG_BATTMGR_SHUTDOWN_MV 3150         /* Official MiCode fuxi shutdown-voltage */
-#define SHENG_BATTMGR_THERMAL_MAX_DEFAULT 15u
+#define SHENG_BATTMGR_THERMAL_MAX_DEFAULT 15u  /* Official fuxi num_thermal_levels = 16 (0..15) */
 #define SHENG_BATTMGR_INPUT_SUSPEND 0x2au
+#define SHENG_BATTMGR_WLS_THERMAL_LEVEL 0x47u  /* XM_PROP_WLSCHARGE_CONTROL_LIMIT (0..15) */
 #define SHENG_BATTMGR_SMART_CHG 0x70u
 #define SHENG_SMART_CHG_NAV_ENABLE 0x03u
 #define SHENG_SMART_CHG_NAV_DISABLE 0x02u
 #define SHENG_SMART_CHG_GLOBAL_ENABLE 0x11u
 #define SHENG_SMART_CHG_GLOBAL_DISABLE 0x10u
-#define SHENG_BATTMGR_KEYBOARD_PLUGIN 0xe4u
 #define SHENG_BATTMGR_REQUEST_BYTES 24u
 #define SHENG_BATTMGR_ENABLE_BYTES 28u
 #define SHENG_BATTMGR_CHARGE_LIMIT_MIN 60u
@@ -43,11 +45,14 @@ extern "C" {
 #define SHENG_AC_DEBOUNCE_CONFIRMS 2u
 
 enum {
-    BmStatus, BmPresent, BmCapacity, BmVoltage, BmCurrent, BmTemperature, BmCharge, BmUsbOnline, BmUsbType, BmUsbVoltage,
-    BmUsbCurrent, BmTimeToEmpty, BmTimeToFull, BmGauge1Remaining, BmGauge1Full, BmGauge2Remaining, BmGauge2Full, BmFull, BmDesign,
+    BmStatus, BmPresent, BmCapacity, BmVoltage, BmCurrent, BmTemperature, BmCharge,
+    BmUsbOnline, BmUsbType, BmUsbVoltage, BmUsbCurrent,
+    BmWlsOnline, BmWlsVoltage, BmWlsCurrent, BmWlsMax,
+    BmTimeToEmpty, BmTimeToFull, BmGauge1Remaining, BmGauge1Full, BmFull, BmDesign,
     BmCycles,
-    BmUsbAdapter, BmUsbLimit, BmUsbMax, BmChargeType, BmThermalLevel, BmChargeCurrent, BmRealType, BmPowerMax, BmPdVerified,
-    BmAuthentic, BmSlaveAuthentic, BmInputSuspend, BmSmartChg, BmHealth, BmSoh, BmThermalLevelMax, BmFields
+    BmUsbAdapter, BmUsbLimit, BmUsbMax, BmChargeType, BmThermalLevel, BmChargeCurrent,
+    BmRealType, BmPowerMax, BmPdVerified, BmAuthentic, BmInputSuspend, BmSmartChg,
+    BmHealth, BmSoh, BmThermalLevelMax, BmFields
 };
 
 typedef struct {
@@ -62,10 +67,6 @@ typedef struct {
     int32_t limit_port;
     uint32_t limit_due, limit_in_flight, limit_tries, limit_sets;
     int32_t limit_result;
-    int8_t keyboard_wanted, keyboard_acked, keyboard_in_flight;
-    uint8_t keyboard_tries;
-    uint32_t keyboard_sets;
-    int32_t keyboard_result;
     uint8_t charge_limit_pct;
     uint8_t charge_suspended_by_us;
     uint8_t charge_limit_faulted;
@@ -81,6 +82,10 @@ typedef struct {
     uint8_t thermal_tries;
     uint32_t thermal_sets;
     int32_t thermal_result;
+    int8_t wls_thermal_wanted, wls_thermal_acked, wls_thermal_in_flight;
+    uint8_t wls_thermal_tries;
+    uint32_t wls_thermal_sets;
+    int32_t wls_thermal_result;
     uint32_t fcc_wanted, fcc_acked, fcc_in_flight;
     uint8_t fcc_tries;
     uint32_t fcc_sets;
@@ -88,7 +93,7 @@ typedef struct {
 } ShengBattmgr;
 
 typedef struct {
-    int present, external, charging, charge_inhibited, fully_charged, warn, critical;
+    int present, external, usb_online, wireless, charging, charge_inhibited, fully_charged, warn, critical;
     int percent;
     int charge_known;
     int external_known, status_known;
@@ -116,10 +121,10 @@ enum {BmAcDebounceStable = 0, BmAcDebouncePending = 1};
 enum {BmIgnored = 0, BmAnswer = 1, BmCycleDone = 2, BmNotified = 3, BmEnabled = 4};
 
 void sheng_battmgr_init(ShengBattmgr *b);
-void sheng_battmgr_keyboard(ShengBattmgr *b, int attached);
 void sheng_battmgr_set_charge_limit(ShengBattmgr *b, uint32_t limit_pct);
 uint32_t sheng_battmgr_thermal_level_max(const ShengBattmgr *b);
 void sheng_battmgr_set_thermal_level(ShengBattmgr *b, int level);
+void sheng_battmgr_set_wls_thermal_level(ShengBattmgr *b, int level);
 void sheng_battmgr_set_fcc_ua(ShengBattmgr *b, uint32_t fcc_ua);
 int sheng_battmgr_busy(const ShengBattmgr *b);
 uint32_t sheng_battmgr_enable_request(uint8_t out[SHENG_BATTMGR_ENABLE_BYTES]);

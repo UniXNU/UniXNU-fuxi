@@ -69,12 +69,12 @@ typedef struct {
 
 typedef struct {
     int32_t battery_mc;    /* SHENG_CT_TEMP_NONE if unavailable */
-    int32_t quiet_mc;      /* pm8550_msm_therm */
-    int32_t cpu_mc;        /* pmk8550_xo_therm */
-    int32_t wifi_mc;       /* pm8550b_wifi_therm */
-    int32_t charger0_mc;   /* pm8550_charger_therm0 */
-    int32_t usb_mc;        /* pm8550b_usb_therm */
-    int32_t wls_mc;        /* pm8550b_wls_therm (50 W Qi coil) */
+    int32_t quiet_mc;      /* pm8550_msm_therm (0x144) */
+    int32_t cpu_mc;        /* pm8550_wlan_therm / cpu_therm (0x146) */
+    int32_t wifi_mc;       /* pm8550b_wifi_therm (0x74d) */
+    int32_t charger0_mc;   /* pm8550_charger_therm0 (0x149) */
+    int32_t usb_mc;        /* pm8550b_usb_therm (0x747) */
+    int32_t wls_mc;        /* pm8550b_wls_therm (0x749, 50 W Qi coil) */
     uint8_t board_valid;
     uint8_t usb_valid;
     uint8_t wls_valid;

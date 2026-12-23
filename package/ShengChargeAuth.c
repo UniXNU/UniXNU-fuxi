@@ -2,7 +2,7 @@
 #include "ShengChargeAuth.h"
 #include <string.h>
 
-enum {Owner = 32778, Get = 0x50, Set = 0x51, VerifyDigest = 1, Authentic = 3, SlaveAuthentic = 0xa5,
+enum {Owner = 32778, Get = 0x50, Set = 0x51, VerifyDigest = 1, Authentic = 3,
       VerifyProcess = 0x0c, PdVerified = 0x18, FastchgMode = 0x2b, VdmState = 0x1a};
 enum {
     FgRetryMs = 200,
@@ -20,8 +20,10 @@ enum {
     MippsMaxAttempts = 3,
     MippsRetryMs = 1000
 };
+/* Grounded in live Xiaomi 13 OS3.0.310.0 qti_battery_charger.ko (XM_PROP_MAX=0xe6, single-CP bq2597x):
+ * 0xde = XM_PROP_PPS_PTF (0xe7 is OOB), no slave CP2 properties (0x1c/0x1e) or invalid 0x31. */
 static const uint8_t diagnostic_properties[ChargeDiagnosticCount] = {
-    0x17, 0x19, 0x16, 0x32, 0x33, 0x2b, 0x31, 0xe7, 0x1b, 0x1c, 0x1d, 0x1e, 0x20, 0x23,
+    0x17, 0x19, 0x16, 0x32, 0x33, 0x2b, 0xde, 0x1b, 0x1d, 0x20, 0x23,
     0x8f, 0x0d, 0x0e, 0x0f
 };
 /* Public protocol constants from xiaomi-mipps-auth / SharkyWoA qcom_battmgr_mipps.c. */
@@ -104,12 +106,7 @@ static void retry_mipps_or_diag(ShengChargeAuth *a, int result, uint64_t now) {
 }
 static void gauge_done(ShengChargeAuth *a, uint64_t now) {
     a->tries = 0;
-    if (!a->slave) {
-        a->slave = 1;
-        a->state = ChargeGaugeCheck;
-        a->due_ms = now + FgPostSettleMs;
-        return;
-    }
+    /* Single-cell 1S BP4G (Xiaomi 13): no slave fuel gauge (0xa5 is XM_PROP_SLAVE_CHIP_OK = 0). */
     if (a->fg1_failed && !(a->gauge_verified & 1u) && !a->fg1_late_done && !a->fg1_late_due_ms) {
         a->fg1_late_due_ms = now + Fg1LateRetryDelayMs;
     }
@@ -118,17 +115,12 @@ static void gauge_done(ShengChargeAuth *a, uint64_t now) {
 }
 static void failure(ShengChargeAuth *a, int result, uint64_t now) {
     a->errors++; a->last_result = result;
-    if (a->state == ChargeGaugeCheck && a->slave) {
-        /* Single-cell device (fuxi): SlaveAuthentic (0xa5) is absent; skip directly to PD/MiPPS without burning 10 retries. */
-        gauge_done(a, now);
-        return;
-    }
     if (a->state >= ChargeGaugeCheck && a->state <= ChargeGaugeMark) {
         if (a->tries < 10) {
             a->retries++; a->state = ChargeGaugeChallenge; a->due_ms = now + FgRetryMs; return;
         }
-        /* Match SharkyWoA: record FG failure and continue to FG2 / MiPPS; schedule one late FG1 retry. */
-        if (!a->slave) a->fg1_failed = 1;
+        /* Record FG1 failure and continue to MiPPS; schedule one late FG1 retry. */
+        a->fg1_failed = 1;
         gauge_done(a, now);
         return;
     }
@@ -211,14 +203,14 @@ uint32_t sheng_charge_auth_next(ShengChargeAuth *a, uint64_t now, uint8_t out[SH
     }
     switch (a->state) {
     case ChargeGaugeCheck:
-        return scalar(a, out, Get, a->slave ? SlaveAuthentic : Authentic, 0);
+        return scalar(a, out, Get, Authentic, 0);
     case ChargeGaugeChallenge:
         a->crypto.random(a->challenge, 32); a->tries++;
-        request(a, out, Set, VerifyDigest, 52); memcpy(out + 16, a->challenge, 32); out[48] = a->slave; return 52;
+        request(a, out, Set, VerifyDigest, 52); memcpy(out + 16, a->challenge, 32); out[48] = 0; return 52;
     case ChargeGaugeDigest:
-        request(a, out, Get, VerifyDigest, 52); out[48] = a->slave; return 52;
+        request(a, out, Get, VerifyDigest, 52); out[48] = 0; return 52;
     case ChargeGaugeMark:
-        return scalar(a, out, Set, a->slave ? SlaveAuthentic : Authentic, 1);
+        return scalar(a, out, Set, Authentic, 1);
     case ChargeCheckPdVerified:
         return scalar(a, out, Get, PdVerified, 0);
     case ChargeCheckFastchg:
@@ -351,7 +343,12 @@ int sheng_charge_auth_receive(ShengChargeAuth *a, const uint8_t *data, uint32_t 
         } else {
             if (!value && a->tries < 5) {
                 a->tries++; a->retries++;
-                if (a->tries == 3 && !a->host_role_tried) {
+                /* Only request UCSI SET_UOR(DFP) if PDO2 is a USB-PD 3.0 PPS APDO (bits 31:30 == 3);
+                 * never issue a data-role swap against a Mac/PC USB host or fixed-PDO hub. */
+                const uint32_t pdo2 = (a->diagnostic_valid & (1u << ChargePdo2))
+                                    ? (uint32_t)a->diagnostic[ChargePdo2] : 0u;
+                const int is_pps_apdo = ((pdo2 >> 30) & 3u) == 3u;
+                if (a->tries == 3 && !a->host_role_tried && is_pps_apdo) {
                     a->host_role_tried = 1;
                     a->state = ChargeHostRole; a->host_ready = 0; a->deadline_ms = now + HostRoleTimeoutMs;
                     break;
