@@ -35,6 +35,7 @@ extern "C" int fuxi_sensors_sleep_should_wake(void) __attribute__((weak_import))
 extern "C" void qcom_dsi_backlight_display_power(bool on) __attribute__((weak_import));
 extern "C" void sheng_wifi_awdl_sleep_quiesce(void) __attribute__((weak_import));
 extern "C" void sheng_wifi_sleep_radio(int sleeping) __attribute__((weak_import));
+extern "C" void sheng_bt_sleep_resume(void) __attribute__((weak_import));
 extern "C" void boot_reset_watchdog_ping(void) __attribute__((weak_import));
 extern "C" int boot_reset_watchdog_sleep_suspend(void) __attribute__((weak_import));
 extern "C" void boot_reset_watchdog_sleep_resume(void) __attribute__((weak_import));
@@ -164,6 +165,7 @@ IOReturn fuxiSleepWake(void *, void *, natural_t message, IOService *, void *, v
         __atomic_store_n(&sheng_system_sleeping, 0u, __ATOMIC_RELEASE);
         if (&qcom_dsi_backlight_display_power) qcom_dsi_backlight_display_power(true);
         if (&sheng_wifi_sleep_radio) sheng_wifi_sleep_radio(0);
+        if (&sheng_bt_sleep_resume) sheng_bt_sleep_resume();
         break;
     case kIOMessageSystemWillPowerOn:
         if (root && gWakeSource != FuxiWakeNone)
@@ -173,6 +175,7 @@ IOReturn fuxiSleepWake(void *, void *, natural_t message, IOService *, void *, v
         __atomic_store_n(&sheng_system_sleeping, 0u, __ATOMIC_RELEASE);
         if (&qcom_dsi_backlight_display_power) qcom_dsi_backlight_display_power(true);
         if (&sheng_wifi_sleep_radio) sheng_wifi_sleep_radio(0);
+        if (&sheng_bt_sleep_resume) sheng_bt_sleep_resume();
         sheng_sleep_stats[7] = sheng_sleep_stats[7] + 1;
         if (root && gWakeSource != FuxiWakeNone)
             root->requestUserActive(root, wakeReasonName(gWakeSource));

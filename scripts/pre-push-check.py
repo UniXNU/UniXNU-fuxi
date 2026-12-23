@@ -122,9 +122,12 @@ def check_configs():
         raise CheckFailure('fuxi-owner-skip-launch-constraints.patch duplicates UniXNU zzyc-owner-skip-launch-constraints.patch')
     watchdog_policy = (DEVICE / 'package/BootWatchdogPolicy.c').read_text()
     joined_policy = re.sub(r'"\s*"', '', watchdog_policy)
-    for required_builtin in ('acm_fastsim=1', 'exec-env=iconservicesagent:CI_ENABLE_MPS=0', 'ci-mps=0', 'no-lc=1', 'gpu-owned-coherent=1'):
+    for required_builtin in ('acm_fastsim=1', 'exec-env=iconservicesagent:CI_ENABLE_MPS=0', 'ci-mps=0', 'no-lc=1', 'gpu-owned-coherent=1', 'log=1'):
         if required_builtin not in joined_policy:
             raise CheckFailure(f'BootWatchdogPolicy.c missing built-in switch: {required_builtin}')
+    boot_log = (DEVICE / 'package/BootLog.c').read_text()
+    if 'FXUFSLOG' not in boot_log or 'native_ufs_log_open' not in boot_log:
+        raise CheckFailure('BootLog.c must implement persistent FXUFSLOG via native_ufs_log_open/write/sync')
     vm_match = re.search(r'vmm-hide=([A-Za-z0-9_,.-]+)', joined_policy)
     if not vm_match or 'backboardd' not in vm_match.group(1).split(','):
         raise CheckFailure('BootWatchdogPolicy.c vmm-hide must include backboardd (forces BGRA direct scanout)')

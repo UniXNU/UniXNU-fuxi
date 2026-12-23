@@ -46,7 +46,7 @@ static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
 // which always wins so any switch can be overridden at boot). Keeps board.toml kernel_args well
 // below the 1000-byte bootloader limit while matching full SM8550/sheng performance & reliability.
 char PE_builtin_boot_args[] =
-    "owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=1 "
+    "owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=1 log=1 "
     "sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040 "
     "timebase-user=1 cs-lazy=1 armcpu-edge=1 boot-payload-release=1 "
     "thermal=1 thermal-ms=100 thermal-level=1 cpufreq-boost=1 board-clock=7 gpu-pool=0 "
