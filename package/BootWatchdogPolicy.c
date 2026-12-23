@@ -45,12 +45,14 @@ static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
 // Always-on board switches (pexpert/gen/bootargs.c reads these after the bootloader command line,
 // which always wins so any switch can be overridden at boot). Keeps board.toml kernel_args well
 // below the 1000-byte bootloader limit while matching full SM8550/sheng performance & reliability.
+// Switches that UniXNU-sheng enables only on macOS (armcpu-edge, platform-sleep, thermal-level,
+// board-clock) stay gated to XNU_TARGET_OS_OSX: enabling them on fuxi iOS 27 wedged boot at ~27s.
 char PE_builtin_boot_args[] =
     "owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=1 log=1 "
     "sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040 "
-    "timebase-user=1 cs-lazy=1 armcpu-edge=1 boot-payload-release=1 "
-    "thermal=1 thermal-ms=100 thermal-level=1 cpufreq-boost=1 board-clock=7 gpu-pool=0 "
-    "platform-sleep=1 gop-timed-present=1 kernel_stack_pages=2 acm_fastsim=1 "
+    "timebase-user=1 cs-lazy=1 boot-payload-release=1 "
+    "thermal=1 thermal-ms=100 cpufreq-boost=1 gpu-pool=0 "
+    "gop-timed-present=1 kernel_stack_pages=2 acm_fastsim=1 "
     "exec-env=iconservicesagent:CI_ENABLE_MPS=0 ci-mps=0 "
     "gpu-owned-coherent=1 disable-watchdogd=1 offline-legacy-cpu-present=1 sheng-video=1 "
     "vm_compressor=2 lite=1 no-lc=1 jetsam-min-mb=256 "
@@ -58,7 +60,11 @@ char PE_builtin_boot_args[] =
     "disable-jobs=com.apple.ReportMemoryException "
     "vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd,apsd,"
     "identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,sharingd,rapportd,"
-    "ControlCenter,wifip2pd,Weather,WeatherWidget,backboardd";
+    "ControlCenter,wifip2pd,Weather,WeatherWidget,backboardd"
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+    " armcpu-edge=1 platform-sleep=1 thermal-level=1 board-clock=7"
+#endif
+    ;
 
 static char policy[6144], jobs[256], enable_jobs[256];
 volatile int sheng_watchdog_policy_status = -1;

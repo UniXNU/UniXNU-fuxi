@@ -5,7 +5,9 @@
 // reserved 32 MiB log window at the tail of userdata (isolated from APFS Data).
 #include <kern/thread.h>
 #include <kern/clock.h>
+#include <kern/misc_protos.h>
 #include <pexpert/pexpert.h>
+#include <IOKit/IOLib.h>
 #include <string.h>
 
 struct boot_log_msgbuf {
@@ -71,14 +73,41 @@ static int32_t gLastBufx = -1;
 static int32_t gLastSize = -1;
 static uint32_t gWraps;
 
-static uint8_t gHdr[kLogBlock] __attribute__((aligned(4096)));
-static uint8_t gChunk[kLogChunkBlocks * kLogBlock] __attribute__((aligned(4096)));
+static uint8_t *gHdr;
+static uint8_t *gChunk;
+static IOLock *gLogLock;
+static uint32_t gChunkBytes;
 
-static void boot_log_sleep_ms(uint32_t ms) {
-    uint64_t deadline = 0;
-    clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
-    assert_wait_deadline((event_t)&gOpen, THREAD_UNINT, deadline);
-    thread_block(THREAD_CONTINUE_NULL);
+static int boot_log_ensure_buffers(void) {
+    IOLock *lk = __atomic_load_n(&gLogLock, __ATOMIC_ACQUIRE);
+    if (!lk) {
+        IOLock *fresh = IOLockAlloc();
+        if (!fresh) {
+            boot_log_state = 3u;
+            boot_log_open_refusal = "IOLockAlloc failed";
+            return 0;
+        }
+        IOLock *expected = NULL;
+        if (!__atomic_compare_exchange_n(&gLogLock, &expected, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            IOLockFree(fresh);
+            lk = expected;
+        } else {
+            lk = fresh;
+        }
+    }
+    IOLockLock(lk);
+    if (!gHdr) gHdr = (uint8_t *)IOMallocAligned(kLogBlock, kLogBlock);
+    if (!gChunk) {
+        gChunkBytes = kLogChunkBlocks * kLogBlock;
+        gChunk = (uint8_t *)IOMallocAligned(gChunkBytes, kLogBlock);
+    }
+    const int ok = (gHdr != NULL && gChunk != NULL);
+    if (!ok) {
+        boot_log_state = 3u;
+        boot_log_open_refusal = "IOMallocAligned failed";
+    }
+    IOLockUnlock(lk);
+    return ok;
 }
 
 static int boot_log_try_open(void) {
@@ -143,7 +172,7 @@ static uint32_t boot_log_write_msgbuf(int32_t *out_size, int32_t *out_bufx) {
     uint32_t rel = kLogMsgFirst;
     while (written < total) {
         const uint32_t remain = total - written;
-        const uint32_t chunk_bytes = remain < sizeof(gChunk) ? remain : (uint32_t)sizeof(gChunk);
+        const uint32_t chunk_bytes = remain < gChunkBytes ? remain : gChunkBytes;
         const uint32_t chunk_blocks = (chunk_bytes + kLogBlock - 1u) / kLogBlock;
         const uint32_t padded = chunk_blocks * kLogBlock;
         for (uint32_t i = 0; i < chunk_bytes; ++i) {
@@ -154,6 +183,7 @@ static uint32_t boot_log_write_msgbuf(int32_t *out_size, int32_t *out_bufx) {
         }
         if (!native_ufs_log_write(rel, chunk_blocks, gChunk)) {
             boot_log_errors++;
+            printf("[fuxi-boot-log] write failed rel=%u blocks=%u errs=%u\n", rel, chunk_blocks, boot_log_errors);
             break;
         }
         written += chunk_bytes;
@@ -165,11 +195,16 @@ static uint32_t boot_log_write_msgbuf(int32_t *out_size, int32_t *out_bufx) {
 }
 
 static void boot_log_flush_round(void) {
-    if (!boot_log_try_open()) return;
+    if (!boot_log_ensure_buffers()) return;
+    IOLockLock(gLogLock);
+    if (!boot_log_try_open()) {
+        IOLockUnlock(gLogLock);
+        return;
+    }
     int32_t msg_size = 0, msg_bufx = 0;
     const uint32_t msg_bytes = boot_log_write_msgbuf(&msg_size, &msg_bufx);
 
-    memset(gHdr, 0, sizeof(gHdr));
+    memset(gHdr, 0, kLogBlock);
     struct fuxi_ufs_log_hdr *h = (struct fuxi_ufs_log_hdr *)gHdr;
     memcpy(h->magic, "FXUFSLOG", 8);
     h->version = kLogVersion;
@@ -199,9 +234,15 @@ static void boot_log_flush_round(void) {
 
     if (native_ufs_log_write(0u, 1u, gHdr) && native_ufs_log_sync()) {
         boot_log_rounds++;
+        if (boot_log_rounds == 1u || boot_log_rounds == 3u) {
+            printf("[fuxi-boot-log] round=%u lba=%llu msg_bufx=%u errs=%u\n",
+                   boot_log_rounds, (unsigned long long)gFirstLba, (unsigned)msg_bufx, boot_log_errors);
+        }
     } else {
         boot_log_errors++;
+        printf("[fuxi-boot-log] header/sync failed round=%u errs=%u\n", boot_log_rounds + 1u, boot_log_errors);
     }
+    IOLockUnlock(gLogLock);
 }
 
 static void fuxi_boot_log_thread(void *arg, wait_result_t wr) {
@@ -211,14 +252,14 @@ static void fuxi_boot_log_thread(void *arg, wait_result_t wr) {
     for (;;) {
         boot_log_flush_round();
         if (boot_log_state == 2u) return;
-        boot_log_sleep_ms(kLogPeriodMs);
+        IOSleep(kLogPeriodMs);
     }
 }
 
 static void fuxi_boot_log_start(void) {
     if (__atomic_exchange_n(&gThreadStarted, 1, __ATOMIC_ACQ_REL)) return;
     thread_t thr = THREAD_NULL;
-    if (kernel_thread_start(fuxi_boot_log_thread, NULL, &thr) == KERN_SUCCESS && thr) {
+    if (kernel_thread_start_priority(fuxi_boot_log_thread, NULL, BASEPRI_KERNEL, &thr) == KERN_SUCCESS && thr) {
         thread_deallocate(thr);
     } else {
         __atomic_store_n(&gThreadStarted, 0, __ATOMIC_RELEASE);
