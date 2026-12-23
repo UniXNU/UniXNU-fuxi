@@ -68,7 +68,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  			}
  			at += entry->d_reclen;
  		}
-@@ -8552,22 +8547,79 @@ native_ls_store_drop(proc_t p, user_addr_t scratch)
+@@ -8552,22 +8547,70 @@ native_ls_store_drop(proc_t p, user_addr_t scratch)
  		kfree_data(buffer, 4096);
  	}
  	vnode_put(vp);
@@ -81,25 +81,21 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +native_ls_store_drop(proc_t p, user_addr_t scratch)
 +{
 +	/* LaunchServices keeps its database in the Library/Caches of lsd's data container, whose UUID varies per Data store.
-+	 * Drop stale com.apple.LaunchServices-* once per schema generation (tracked by marker) so lsd rebuilds cleanly with
-+	 * deterministic bindfs volume UUIDs and fsids, then preserve the database across subsequent reboots for fast boot.
-+	 * Boot-arg ls-drop=1 forces a one-off rebuild.
-+	 * Status: -2 kept (marker present), removed * 1000 + data containers looked at, or -errno. */
-+	static const char marker[] = "/private/var/ngpu/ls-store-v3";
++	 * On iOS 27 (24A446) with owner-staged-apps=1, staged system apps live on a read-only bindfs union over /Applications
++	 * and lsd writes its .csstore lazily; an unclean reboot leaves a persisted database missing the staged system apps
++	 * (showing only Phone and Settings on Boot #2+). Drop com.apple.LaunchServices-* on every boot before launchd starts
++	 * so lsd cleanly registers all staged system apps every boot (no user data lives in the LaunchServices cache; matches
++	 * UniXNU-sheng commit 506711b). Boot-arg ls-keep=1 opts out for debugging.
++	 * Status: -2 kept (ls-keep=1), removed * 1000 + data containers looked at, or -errno. */
 +	static const char *const parents[] = {"/private/var/mobile/Containers/Data/InternalDaemon", "/private/var/containers/Data/InternalDaemon",
 +		                              "/private/var/containers/Data/System"};
 +	static const char prefix[] = "com.apple.LaunchServices-";
-+	vfs_context_t ctx = vfs_context_current();
-+	uint32_t force_drop = 0;
-+	PE_parse_boot_argn("ls-drop", &force_drop, sizeof(force_drop));
-+	if (force_drop != 1) {
-+		vnode_t mvp = NULLVP;
-+		if (!vnode_lookup(marker, 0, &mvp, ctx)) {
-+			vnode_put(mvp);
-+			native_ls_store_status = -2;
-+			printf("[fuxi-ls] keeping persisted LaunchServices store (marker=%s)\n", marker);
-+			return;
-+		}
++	uint32_t keep_store = 0;
++	PE_parse_boot_argn("ls-keep", &keep_store, sizeof(keep_store));
++	if (keep_store == 1) {
++		native_ls_store_status = -2;
++		printf("[fuxi-ls] keeping persisted LaunchServices store (ls-keep=1)\n");
++		return;
 +	}
 +	char (*containers)[64] = kalloc_data(128 * 64, Z_WAITOK);
 +	char (*files)[64] = kalloc_data(8 * 64, Z_WAITOK);
@@ -141,13 +137,8 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	}
 -	(void)native_gpu_addon_write(marker, (const uint8_t *)"1\n", 2, 0644, ctx);
 -	native_ls_store_status = removed;
-+	int marker_err = native_gpu_addon_write(marker, (const uint8_t *)"v3\n", 3, 0644, ctx);
-+	if (marker_err == ENOENT && !(marker_err = native_gpu_addon_parents(p, scratch, marker))) {
-+		marker_err = native_gpu_addon_write(marker, (const uint8_t *)"v3\n", 3, 0644, ctx);
-+	}
 +	native_ls_store_status = removed * 1000 + looked;
-+	printf("[fuxi-ls] dropped %d LaunchServices store(s) across %d containers (force=%u marker_err=%d)\n",
-+	    removed, looked, force_drop, marker_err);
++	printf("[fuxi-ls] dropped %d LaunchServices store(s) across %d containers\n", removed, looked);
 +done:
 +	if (containers) {
 +		kfree_data(containers, 128 * 64);
@@ -161,7 +152,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  }
  static void
  native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
-@@ -8913,6 +8965,24 @@ native_staged_apps_prepare(proc_t p, user_addr_t scratch, mount_t data_mount)
+@@ -8913,6 +8956,24 @@ native_staged_apps_prepare(proc_t p, user_addr_t scratch, mount_t data_mount)
  	vnode_put(vp);
  }
  
@@ -186,7 +177,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  static int
  native_owner_data_prepare(proc_t p, user_addr_t scratch)
  {
-@@ -8956,6 +9026,8 @@ native_owner_data_prepare(proc_t p, user_addr_t scratch)
+@@ -8956,6 +9017,8 @@ native_owner_data_prepare(proc_t p, user_addr_t scratch)
  	    (error = copyout("/private/var", request.path, 13)) ||
  	    (error = copyout(device_path, spec, strlen(device_path) + 1)) ||
  	    (error = copyout(payload, request.data, sizeof(payload)))) goto done;
