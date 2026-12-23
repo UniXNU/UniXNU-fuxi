@@ -122,7 +122,7 @@ paths = ["drivers/ShengHidInput", "drivers/FuxiFtsTouch", "drivers/QcomPmicHapti
 inputs = ["ST FingerTip FTM5 SPI touchscreen (QUP1 SE4), PM8550/PM8550B power/volume buttons, and PM8550B HAP525_HV LRA haptics wired to NativeIOA2ActuatorOps."]
 configuration = ["offline-hid-input=1, offline-hid-home=1, fuxi-touch=4, touch-hid=1, buttons=1, haptics=1."]
 procedure = ["Build ShengHidInput, FuxiFtsTouch, FuxiHidButtons, and QcomPmicHaptics inside build-fuxi-touch-hid-27.py with V57AP PAC vtable verification."]
-findings = ["Migrated touch and haptics to dedicated UniXNU/FuxiFtsTouch and UniXNU/QcomPmicHaptics submodules, wiring PM8550B LRA directly to NativeIOA2Audio actuator callbacks and deleting legacy in-tree touch/haptics copies.", "Verified V57AP IOHIDDevice and IOHIDEventService PAC bindings including ambientLightSensorEvent (0xfffffe000a0e53d8)."]
+findings = ["Migrated touch and haptics to dedicated UniXNU/FuxiFtsTouch and UniXNU/QcomPmicHaptics submodules, wiring PM8550B LRA directly to NativeIOA2Audio actuator callbacks and deleting legacy in-tree touch/haptics copies.", "Verified V57AP IOHIDDevice and IOHIDEventService PAC bindings including ambientLightSensorEvent (0xfffffe000a0e53d8).", "Updated native_hid_input_requested in HidInputProbe.cpp to count native_legacy_direct[0] alongside native_legacy_transfer_calls so DPU9 zero-copy direct scanout satisfies the >= 2 frame HID readiness gate."]
 completion = ["10-finger touch, tap-to-wake, hardware buttons, and closed-loop LRA haptics operate cleanly in kernel space."]
 limits = ["ShengNovatekTouch is carried only as a catalog dependency of ShengHidInput; fuxi runs FuxiFtsTouch."]
 next_action = ["Verify FTM5 touch wake recovery and IOAudio2 closed-loop haptics on device."]
