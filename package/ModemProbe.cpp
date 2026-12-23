@@ -75,6 +75,9 @@ struct ModemFatPart {
 IOLock *gFatLock = nullptr;
 ModemFatPart *gFatPart = nullptr;
 FatVolume *gFatVol = nullptr;
+char gFatCachedName[128];
+FatFile gFatCachedFile{};
+bool gFatCachedValid = false;
 
 int fatPartRead(void *ctx, uint64_t offset, void *to, size_t length) {
     auto *p = static_cast<ModemFatPart *>(ctx);
@@ -105,7 +108,7 @@ int fatPartRead(void *ctx, uint64_t offset, void *to, size_t length) {
 bool ensureModemFatLocked() {
     if (gFatVol) return true;
     if (!&native_ufs_part_find || !&native_ufs_part_read) return false;
-    static const char *const kNames[2] = {"modem_b", "modem_a"};
+    static const char *const kNames[2] = {"modem_a", "modem_b"};
     auto *p = static_cast<ModemFatPart *>(IOMallocZeroData(sizeof(ModemFatPart)));
     auto *v = static_cast<FatVolume *>(IOMallocZeroData(sizeof(FatVolume)));
     if (!p || !v) {
@@ -119,9 +122,12 @@ bool ensureModemFatLocked() {
         if (!native_ufs_part_find(kNames[i], &p->lun, &p->first, &blocks)) continue;
         p->cachedLba = UINT64_MAX;
         if (fat_mount(v, blocks * 4096ULL, fatPartRead, p) == 0) {
-            mounted = true;
-            IOLog("[fuxi-modem] mounted FAT partition %s (lun=%u first=%llu blocks=%llu)\n",
-                  kNames[i], p->lun, (unsigned long long)p->first, (unsigned long long)blocks);
+            FatFile probe{};
+            if (fat_open(v, "image/modem.mdt", &probe) == 0) {
+                mounted = true;
+                IOLog("[fuxi-modem] mounted FAT partition %s (lun=%u first=%llu blocks=%llu)\n",
+                      kNames[i], p->lun, (unsigned long long)p->first, (unsigned long long)blocks);
+            }
         }
     }
     if (!mounted) {
@@ -131,6 +137,7 @@ bool ensureModemFatLocked() {
     }
     gFatPart = p;
     gFatVol = v;
+    gFatCachedValid = false;
     return true;
 }
 
@@ -301,6 +308,57 @@ int fwReadFile(void *, const char *name, void *dst, size_t maxBytes, size_t *out
     return rc;
 }
 
+int fwStatFile(void *, const char *name, uint64_t *sizeOut) {
+    if (!name || !sizeOut || !gFatLock) return -EINVAL;
+    *sizeOut = 0;
+    IOLockLock(gFatLock);
+    int rc = -ENOENT;
+    if (ensureModemFatLocked()) {
+        char path[128];
+        normalizeFatPath(name, path, sizeof(path));
+        if (gFatCachedValid && strcmp(gFatCachedName, path) == 0) {
+            *sizeOut = gFatCachedFile.size;
+            rc = 0;
+        } else if (fat_open(gFatVol, path, &gFatCachedFile) == 0) {
+            strlcpy(gFatCachedName, path, sizeof(gFatCachedName));
+            gFatCachedValid = true;
+            *sizeOut = gFatCachedFile.size;
+            rc = 0;
+        }
+    }
+    IOLockUnlock(gFatLock);
+    return rc;
+}
+
+int fwReadRange(void *, const char *name, uint64_t offset, void *dst, size_t length) {
+    if (!name || (!dst && length) || !gFatLock) return -EINVAL;
+    IOLockLock(gFatLock);
+    int rc = -ENOENT;
+    if (ensureModemFatLocked()) {
+        char path[128];
+        normalizeFatPath(name, path, sizeof(path));
+        if (!gFatCachedValid || strcmp(gFatCachedName, path) != 0) {
+            if (fat_open(gFatVol, path, &gFatCachedFile) == 0) {
+                strlcpy(gFatCachedName, path, sizeof(gFatCachedName));
+                gFatCachedValid = true;
+            } else {
+                gFatCachedValid = false;
+            }
+        }
+        if (gFatCachedValid) {
+            if (offset > gFatCachedFile.size || length > gFatCachedFile.size - offset) {
+                rc = -EINVAL;
+            } else if (fat_read(gFatVol, &gFatCachedFile, static_cast<uint32_t>(offset), dst, length) == 0) {
+                rc = 0;
+            } else {
+                rc = -EIO;
+            }
+        }
+    }
+    IOLockUnlock(gFatLock);
+    return rc;
+}
+
 bool smmuLockCb(void *) { return sm8550_apps_smmu_lock(); }
 void smmuUnlockCb(void *) { sm8550_apps_smmu_unlock(); }
 
@@ -405,6 +463,8 @@ void modemThread(void *, wait_result_t) {
     cfg.tftp.write_file = tftpWrite;
 
     cfg.fw.read_file = fwReadFile;
+    cfg.fw.stat_file = fwStatFile;
+    cfg.fw.read_range = fwReadRange;
 
     cfg.smmu.lock = smmuLockCb;
     cfg.smmu.unlock = smmuUnlockCb;

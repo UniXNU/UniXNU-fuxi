@@ -91,6 +91,7 @@ extern "C" volatile uint32_t native_touch_contacts, native_touch_hid_reports, na
 extern "C" volatile int native_touch_last_x, native_touch_last_y;
 extern "C" volatile int32_t native_haptics_stats[10];
 extern "C" volatile int32_t native_modem_probe_stats[8] __attribute__((weak_import));
+extern "C" volatile int32_t native_sdx70_boot_stats[16] __attribute__((weak_import));
 extern "C" volatile uint32_t native_gnss_loc_stats[6] __attribute__((weak_import));
 extern "C" volatile int32_t native_xigua_service[28] __attribute__((weak_import));
 
@@ -704,6 +705,18 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                        &native_xigua_service ? (int)native_xigua_service[0] : -99,
                        &native_xigua_service ? (int)native_xigua_service[1] : -99,
                        &native_xigua_service ? (int)native_xigua_service[3] : -99);
+                if (&native_sdx70_boot_stats) {
+                    printf("[fuxi-sdx70 t=%us] st=%d err=%d assign=%d/%d pas=%d/%d/%d/%d/%d qmp=%d smp2p=%#x gl=%d srv=%d ipa=%d gsi=%#x bb=%d\n",
+                           sec,
+                           (int)native_sdx70_boot_stats[0], (int)native_sdx70_boot_stats[1],
+                           (int)native_sdx70_boot_stats[2], (int)native_sdx70_boot_stats[3],
+                           (int)native_sdx70_boot_stats[4], (int)native_sdx70_boot_stats[5],
+                           (int)native_sdx70_boot_stats[6], (int)native_sdx70_boot_stats[7],
+                           (int)native_sdx70_boot_stats[8], (int)native_sdx70_boot_stats[9],
+                           (unsigned)native_sdx70_boot_stats[10], (int)native_sdx70_boot_stats[11],
+                           (int)native_sdx70_boot_stats[12], (int)native_sdx70_boot_stats[13],
+                           (unsigned)native_sdx70_boot_stats[14], (int)native_sdx70_boot_stats[15]);
+                }
             }
         }
         IOSleep(interval * 1000u);
