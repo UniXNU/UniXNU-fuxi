@@ -171,7 +171,7 @@ namespace {
 #endif
 unsigned mode() {
     static unsigned cached = ~0u;
-    if (cached == ~0u) {unsigned m = 0; PE_parse_boot_argn("gpu-power", &m, sizeof m); cached = m > 9 ? 9 : m;}
+    if (cached == ~0u) {unsigned m = 9; PE_parse_boot_argn("gpu-power", &m, sizeof m); cached = m > 9 ? 9 : m;}
     return cached;
 }
 void delayUs(void *, unsigned us) {IODelay(us);}
@@ -2365,7 +2365,7 @@ void gpuStart() {
     // 1. The GPU's own context bank and buffers (arm-smmu-qcom: the GPU always gets bank 0; DT iommus SIDs 0 and 1).
     NativeAdrenoGmuContextReport &q = native_gpu_context;
     // Before the bring-up: owned BOs on the IO-coherent path are not write-combined (the mode applies once the coherence proof passes).
-    {unsigned owned = 0; PE_parse_boot_argn("gpu-owned-coherent", &owned, sizeof owned); native_adreno_owned_coherent = owned ? 1 : 0;}
+    {unsigned owned = 1; PE_parse_boot_argn("gpu-owned-coherent", &owned, sizeof owned); native_adreno_owned_coherent = owned ? 1 : 0;}
     const IOReturn ctx = NativeAdrenoGpuContextBringup(reinterpret_cast<volatile uint8_t *>(gSmmuMap->getVirtualAddress()),
         kSmmuWindow, 0, 2, 0, 0, 1, 1, gpuCtxProgress, &q);
     // Q s<step> st<IOReturn> k<program>/<attach kit status> p<phase>e<enabled> r<route phase>v<verified> n<spans>
@@ -2487,7 +2487,7 @@ void gpuStart() {
         if (native_adreno_set_restart) native_adreno_set_restart(gpuRestart, nullptr);
         publishAndWrapperTest(selftest);
         __atomic_store_n(&gGpuUserPublished, 1u, __ATOMIC_RELEASE);
-        if (bootArg("gpu-metal", 0) == 1) publishMetal();
+        if (bootArg("gpu-metal", 1) == 1) publishMetal();
         if (ifpcFlag(kIfpcFlagWanted) && gPreemptWanted && bootArg("gpu-perf", 0) != 1) {
             static const char kArgIfpcKeepalive[] GP_RO_CONST = "gpu-ifpc-load-keepalive";
             ifpcSetFlag(kIfpcFlagLoadKeepalive, bootArg(kArgIfpcKeepalive, 1) != 0);
@@ -2502,7 +2502,7 @@ void gpuStart() {
             native_gpu_ifpc[1] = 1u;
             gmuClearOobGpuSet();
         }
-        if (bootArg("gpu-dcvs", 0)) startGpuDcvs();
+        if (bootArg("gpu-dcvs", 1)) startGpuDcvs();
     }
 }
 // GPU frequency governor (`gpu-dcvs=1`, after the Metal service is published): the GMU's XO power counter 0 counts 19.2 MHz
@@ -3295,7 +3295,7 @@ void gmuPrerequisites(const gpb_result &r) {
 }
 void probeThread(void *, wait_result_t) {
     registerExecObserver();
-    unsigned mode = 0;
+    unsigned mode = 9;
     PE_parse_boot_argn("gpu-power", &mode, sizeof mode);
     {unsigned us = 0; if (PE_parse_boot_argn("gpu-pause-us", &us, sizeof us) && us >= 20 && us <= 100000) gPauseUs = us;}
     if (mode > 9) mode = 9;
@@ -3330,8 +3330,9 @@ void probeThread(void *, wait_result_t) {
 }
 
 extern "C" void sheng_gpu_power_probe(void) {
-    unsigned mode = 0;
-    if (!PE_parse_boot_argn("gpu-power", &mode, sizeof mode) || !mode || native_gpu_power_stage) return;
+    unsigned mode = 9;
+    PE_parse_boot_argn("gpu-power", &mode, sizeof mode);
+    if (!mode || native_gpu_power_stage) return;
     native_gpu_power_stage = 1;
     thread_t thread = nullptr;
     if (kernel_thread_start(probeThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);

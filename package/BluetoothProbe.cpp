@@ -487,7 +487,7 @@ void worker(void *,wait_result_t) {
     int e=qbt_transport_init(&transport);if(e){native_bluetooth_stats[0]=3;printf("[bluetooth] transport init %d\n",e);return;}
     while(native_gpu_addon_stage<1)waitUntil(nullptr,nowNs(nullptr)+10000000ULL);
     /* Wi-Fi settles WLAN_EN and the shared supplies first; its failure stage is negative. */
-    unsigned wifi=0;PE_parse_boot_argn("wifi",&wifi,sizeof(wifi));
+    unsigned wifi=5;PE_parse_boot_argn("wifi",&wifi,sizeof(wifi));
     if(wifi>=2) {
         uint64_t end=nowNs(nullptr)+15000000000ULL;
         while(nowNs(nullptr)<end) {
@@ -603,8 +603,9 @@ void processWatch(void *,wait_result_t) {
     }
 }
 extern "C" void sheng_bluetooth_probe(void) {
-    unsigned enabled=0;
-    if(!PE_parse_boot_argn("bluetooth",&enabled,sizeof(enabled)) || !enabled)return;
+    unsigned enabled=1;
+    PE_parse_boot_argn("bluetooth",&enabled,sizeof(enabled));
+    if(!enabled)return;
     uint32_t expected=0;if(!__atomic_compare_exchange_n(&bt.started,&expected,1u,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return;
     native_bluetooth_stats[0]=1;
     if(!address()){native_bluetooth_stats[0]=3;native_bluetooth_stats[1]=(uint64_t)(int64_t)-ENOENT;printf("[bluetooth] no unique-chip-id address\n");return;}

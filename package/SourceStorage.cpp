@@ -183,9 +183,9 @@ extern "C" const OSMetaClass *native_source_storage_parent(void)
 
 extern "C" void native_source_storage_start(void)
 {
-	unsigned enabled = 0;
-	if (!PE_parse_boot_argn("native-source-storage", &enabled, sizeof(enabled)) ||
-	    enabled != 1 || attempted) {
+	unsigned enabled = 1;
+	PE_parse_boot_argn("native-source-storage", &enabled, sizeof(enabled));
+	if (enabled != 1 || attempted) {
 		return;
 	}
 	attempted = true;

@@ -93,8 +93,9 @@ void usbWorker(void *arg, wait_result_t) {
 }  // namespace
 
 extern "C" void fuxi_usb_probe(void) {
-    unsigned mode = 0;
-    if (!PE_parse_boot_argn("usb", &mode, sizeof(mode)) || mode == 0) {
+    unsigned mode = 1;
+    PE_parse_boot_argn("usb", &mode, sizeof(mode));
+    if (mode == 0) {
         return;
     }
     unsigned usbDebug = 0;

@@ -249,7 +249,7 @@ extern "C" void sheng_thermal_sample(void) {
 }
 
 extern "C" void sheng_thermal_probe(void) {
-    unsigned mode = 0, periodMs = 0, cpufreqBoost = 0;
+    unsigned mode = 1, periodMs = 100, cpufreqBoost = 1;
     const bool hasThermal = PE_parse_boot_argn("thermal", &mode, sizeof(mode)) != 0;
     PE_parse_boot_argn("thermal-ms", &periodMs, sizeof(periodMs));
     if (!hasThermal && PE_parse_boot_argn("cpufreq-boost", &cpufreqBoost, sizeof(cpufreqBoost)) && cpufreqBoost)

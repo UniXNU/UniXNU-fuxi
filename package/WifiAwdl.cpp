@@ -534,8 +534,9 @@ extern "C" void sheng_wifi_awdl_panel_power(int on) {
 
 extern "C" void sheng_wifi_awdl_start(const uint8_t primary_mac[6]) {
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
-  unsigned enabled = 0;
-  if (!PE_parse_boot_argn("awdl", &enabled, sizeof enabled) || enabled != 1) return;
+  unsigned enabled = 1;
+  PE_parse_boot_argn("awdl", &enabled, sizeof enabled);
+  if (enabled != 1) return;
 #else
   // On fuxi iOS 27, AWDL is enabled by default alongside wifi=5 (opt-out with awdl=0).
   unsigned enabled = 1;

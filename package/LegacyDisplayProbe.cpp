@@ -468,12 +468,12 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
         }
     }
     native_legacy_gop_mapping_checkpoint();
-    unsigned enabled = 0;
+    unsigned enabled = 3;
     PE_parse_boot_argn("offline-legacy-unit-scale", &enabled, sizeof(enabled));
     if (!enabled) return true;
     native_legacy_unit_scale_calls = native_legacy_unit_scale_calls + 1;
     native_legacy_unit_scale_status = 1;
-    unsigned phase = 0;
+    unsigned phase = 4;
     PE_parse_boot_argn("offline-legacy-phase", &phase, sizeof(phase));
     PE_Video video = {};
     if (enabled < 1 || enabled > 3 || phase != 4 || unitScaleChosen || PE_current_console(&video) ||
@@ -536,7 +536,7 @@ void native_legacy_display_probe(void) {
     native_legacy_parent_match = (display->metaCast("IOMobileFramebufferLegacy") && display->metaCast("IOMobileFramebuffer") && display->metaCast("IOService"));
     native_legacy_stage = 3;
     native_legacy_init_result = display->init();
-    unsigned phase = 1;
+    unsigned phase = 4;
     PE_parse_boot_argn("offline-legacy-phase", &phase, sizeof(phase));
     if (native_legacy_init_result && (phase == 2 || phase == 3 || phase == 4)) {
         pendingLegacyDisplay = display;
@@ -789,7 +789,7 @@ void native_legacy_display_late_probe(void) {
             nubAttached = nub->attach(parent);
             if (nubAttached) nubStarted = nub->start(parent);
             if (nubStarted) {
-                unsigned phase = 0;
+                unsigned phase = 4;
                 PE_parse_boot_argn("offline-legacy-phase", &phase, sizeof(phase));
                 if (phase == 4) {
                     displayTreeParent = IORegistryEntry::fromPath("/arm-io", gIODTPlane);
@@ -842,7 +842,7 @@ void native_legacy_display_late_probe(void) {
                         activeGOPNub = nub;
                         native_legacy_stage = 10;
                         {
-                            unsigned gpu = 0;
+                            unsigned gpu = 1;
                             PE_parse_boot_argn("fb-gpu", &gpu, sizeof gpu);
                             if (gpu == 1) {
                                 IOService *handoff = native_gop_presenter_create();
@@ -862,7 +862,7 @@ void native_legacy_display_late_probe(void) {
                         native_legacy_display_checkpoint();
                         // Start SM8550 TSENS thermal sampler and 3-domain EPSS CPU/L3/LPDDR5X governor before GPU & launchd.
                         {
-                            unsigned dpuMode = 0, dpuScanout = 0;
+                            unsigned dpuMode = 0, dpuScanout = 2;
                             PE_parse_boot_argn("dpu", &dpuMode, sizeof(dpuMode));
                             PE_parse_boot_argn("dpu-scanout", &dpuScanout, sizeof(dpuScanout));
                             if (dpuMode || dpuScanout) {

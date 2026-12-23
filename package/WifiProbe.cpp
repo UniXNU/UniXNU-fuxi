@@ -1454,7 +1454,7 @@ void mhiBring(volatile uint32_t *m, uint64_t barBytes) {
     static Dma sink;
     if (!dmaAlloc(sink, 4096)) {st[0] = (uint32_t)-3; st[10] = 203; return;}
     gSinkVa = sink.va;
-    uint32_t level0 = 0;
+    uint32_t level0 = 5;
     PE_parse_boot_argn("wifi", &level0, sizeof level0);
     if (level0 >= 4) {chipPowerUp(m); endpointLinkSetup(sink.pa);}
     BarIo io = {m};
@@ -1463,8 +1463,9 @@ void mhiBring(volatile uint32_t *m, uint64_t barBytes) {
     if (mhi_boot_open(&boot, &mio)) {st[0] = (uint32_t)-5; return;}
     // the log writer needs a while to start; the next step is the one that can end the boot, so let it write a few slots first
     st[0] = 4; st[13] = elapsed();
-    uint32_t level = 0;
-    if (!PE_parse_boot_argn("wifi", &level, sizeof level) || level < 3 || !low) return;   // the load itself starts with wifi=3
+    uint32_t level = 5;
+    PE_parse_boot_argn("wifi", &level, sizeof level);
+    if (level < 3 || !low) return;   // the load itself starts with wifi=3
     IOSleep(8000);
     programContexts(m, ctx, barBytes);
     for (uint32_t off = 0; off < gDmaUsed; off += 64) __asm__ volatile("dc civac, %0" :: "r"(native_ufs_extra_va + off) : "memory");
@@ -1558,7 +1559,7 @@ void endpointProbe(volatile uint32_t *a, volatile uint32_t *c, volatile uint32_t
         ep[5 + i] = m[regs[i] / 4];
     }
     ep[0] = 3;
-    uint32_t level5 = 0;
+    uint32_t level5 = 5;
     PE_parse_boot_argn("wifi", &level5, sizeof level5);
     if (level5 >= 5) {ep[0] = 4; wifiStack(m, size < 0x200000 ? size : 0x200000); release(bar); return;}
     const uint32_t bhi = m[0x28 / 4];
@@ -1775,8 +1776,9 @@ void wifiThread(void *arg, wait_result_t) {
 extern "C" int sheng_wifi_file(const char *name, const uint8_t **data, size_t *size) {return pFwGet(name, data, size);}
 
 extern "C" void sheng_wifi_probe(void) {
-    unsigned stage = 0;
-    if (!PE_parse_boot_argn("wifi", &stage, sizeof stage) || stage < 1 || native_wifi_stats[0]) return;
+    unsigned stage = 5;
+    PE_parse_boot_argn("wifi", &stage, sizeof stage);
+    if (stage < 1 || native_wifi_stats[0]) return;
     thread_t thread = nullptr;
     if (kernel_thread_start(wifiThread, reinterpret_cast<void *>(uintptr_t(stage)), &thread) == KERN_SUCCESS) thread_deallocate(thread);
     else native_wifi_stats[0] = -7;

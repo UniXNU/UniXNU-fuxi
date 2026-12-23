@@ -51,8 +51,9 @@ struct sheng_aks_ring_entry native_aks_ring[SHENG_AKS_DIAG_RING];
 bool native_aks_state_enabled(void) {
     static int cached = -1;
     if (cached < 0) {
-        unsigned value = 0;
-        cached = PE_parse_boot_argn("aks", &value, sizeof(value)) && value == 1;
+        unsigned value = 1;
+        PE_parse_boot_argn("aks", &value, sizeof(value));
+        cached = (value == 1);
     }
     return cached == 1;
 }
@@ -60,8 +61,9 @@ bool native_aks_state_enabled(void) {
 uint32_t native_aks_lock_state(void) {
     static int cached = -1;
     if (cached < 0) {
-        unsigned value = 0;
-        if (!PE_parse_boot_argn("aks-sls", &value, sizeof(value)) || value > 7) value = 0;
+        unsigned value = 3;
+        if (!PE_parse_boot_argn("aks-sls", &value, sizeof(value))) value = 3;
+        if (value > 7) value = 0;
         cached = (int)value;
     }
     return (uint32_t)cached;
@@ -121,8 +123,8 @@ int native_aks_ref_key_enabled(void) {
 int native_aks_keybag_enabled(void) {
     static int cached = -2;
     if (cached == -2) {
-        int mode = 0;
-        unsigned value = 0;
+        int mode = 1;
+        unsigned value = 1;
         if (PE_parse_boot_argn("aks-keybag", &value, sizeof(value)))
             mode = (value != 0) ? 1 : 0;
         cached = mode;
@@ -254,9 +256,9 @@ size_t native_aks_device_id(uint8_t *out, size_t capacity) {
 #ifdef SHENG_HAVE_AKS_IDENTITY_FILE
     static uint8_t cachedFileId[unixnu::aks_identity::kIdentityBytes];
     static bool cachedFileValid = false;
-    unsigned fileMode = 0;
-    if (capacity >= unixnu::aks_identity::kIdentityBytes &&
-        PE_parse_boot_argn("aks-data-identity", &fileMode, sizeof(fileMode)) && fileMode >= 1u) {
+    unsigned fileMode = 2;
+    PE_parse_boot_argn("aks-data-identity", &fileMode, sizeof(fileMode));
+    if (capacity >= unixnu::aks_identity::kIdentityBytes && fileMode >= 1u) {
         if (!cachedFileValid && &native_owner_data_device && &native_owner_data_stage && &native_owner_data_status &&
             native_owner_data_stage >= 4 && native_owner_data_status == 0 && native_owner_data_device != NODEV) {
             uint8_t loaded[unixnu::aks_identity::kIdentityBytes] = {};
@@ -333,9 +335,9 @@ void native_aks_call_detail(uint32_t selector, uint32_t scalar_in_count, uint64_
     }
 }
 static void native_keyevents_probe(void) {
-    unsigned enabled = 0, original = 0;
-    if (!PE_parse_boot_argn("offline-key-events", &enabled, sizeof(enabled)) || enabled != 1 ||
-        native_keyevents_stage) return;
+    unsigned enabled = 1, original = 0;
+    PE_parse_boot_argn("offline-key-events", &enabled, sizeof(enabled));
+    if (enabled != 1 || native_keyevents_stage) return;
     native_keyevents_stage = 1;
     PE_parse_boot_argn("offline-keystore", &original, sizeof(original));
     native_keyevents_status = kIOReturnNotPermitted;
