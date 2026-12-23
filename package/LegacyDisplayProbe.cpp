@@ -6,9 +6,12 @@
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOUserClient.h>
-#include <libkern/c++/OSMetaClass.h>
-#include <libkern/c++/OSSerialize.h>
+#include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSData.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSMetaClass.h>
+#include <libkern/c++/OSNumber.h>
+#include <libkern/c++/OSSerialize.h>
 #include <kern/task.h>
 #include <kern/thread.h>
 #include <sys/proc.h>
@@ -435,6 +438,14 @@ __attribute__((noinline)) void native_legacy_retirement_observed(IOService *disp
 
 void native_legacy_registration_observed(IOService *display) {
     native_legacy_registration_calls = native_legacy_registration_calls + 1;
+    uint32_t maxLayers = 1u;
+    if (OSDictionary *layers = OSDynamicCast(OSDictionary, display->getProperty("IOMFBNumLayers"))) {
+        if (OSNumber *n = OSDynamicCast(OSNumber, layers->getObject("MaxNumLayers")))
+            maxLayers = n->unsigned32BitValue();
+    }
+    const bool disableFlip = (display->getProperty("IOMFBDisableFlip") == kOSBooleanTrue);
+    IOLog("[fuxi-dpu] registered NativeLegacyDisplay: MaxNumLayers=%u DisableFlip=%u\n",
+          maxLayers, disableFlip ? 1u : 0u);
     OSSerialize *xml = OSSerialize::withCapacity(2048);
     if (xml && display->serializeProperties(xml)) {
         unsigned size = xml->getLength();

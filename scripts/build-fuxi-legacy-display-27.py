@@ -531,18 +531,22 @@ run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'or
      aes_late, AES_OUT / 'aes-bindings.o', AES_OUT / 'aes-addresses.o', AES_OUT / 'SoftwareAesProbe.o',
      netstack_late])
 
+gop_dir = DEVICE / 'drivers/GopFramebuffer'
+if not (gop_dir / 'NativeLegacyDisplay.cpp').is_file():
+    gop_dir = ROOT / 'drivers/GopFramebuffer'
+
 sources = [
-    ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp',
-    ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
-    ROOT / 'drivers/GopFramebuffer/NativeDpuBackend.h',
-    ROOT / 'drivers/GopFramebuffer/NativeLatchSchedule.h',
-    ROOT / 'drivers/GopFramebuffer/NativeScanReturn.h',
-    ROOT / 'drivers/GopFramebuffer/NativeSnapshotPin.h',
-    ROOT / 'drivers/GopFramebuffer/NativeTimedPresent.h',
-    ROOT / 'drivers/GopFramebuffer/NativeGOPPresenter.cpp',
-    ROOT / 'drivers/GopFramebuffer/NativeGOPWire.h',
-    ROOT / 'drivers/GopFramebuffer/NativeHalfCodes.h',
-    ROOT / 'drivers/GopFramebuffer/NativeGpuTrace.h',
+    gop_dir / 'NativeLegacyDisplay.cpp',
+    gop_dir / 'NativeLegacyRequest.h',
+    gop_dir / 'NativeDpuBackend.h',
+    gop_dir / 'NativeLatchSchedule.h',
+    gop_dir / 'NativeScanReturn.h',
+    gop_dir / 'NativeSnapshotPin.h',
+    gop_dir / 'NativeTimedPresent.h',
+    gop_dir / 'NativeGOPPresenter.cpp',
+    gop_dir / 'NativeGOPWire.h',
+    gop_dir / 'NativeHalfCodes.h',
+    gop_dir / 'NativeGpuTrace.h',
     ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp',
     ROOT / 'drivers/SoftwareAES/NativeAES.cpp',
     ROOT / 'drivers/SoftwareAES/OriginalAESABI.h',

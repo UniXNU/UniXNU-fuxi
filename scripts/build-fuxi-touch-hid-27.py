@@ -423,7 +423,8 @@ def main():
     # 4. QcomDsiDcsDisplay: Samsung E6 locked 120 Hz + DPU 9.0 UBWC 4.0 + QSEED4 + HW TE VBlank + Backlight.
     dsi_out = OUT / 'qcom-dsi-dcs'
     dsi_out.mkdir(parents=True, exist_ok=True)
-    dsi_inc = ['-I', dsi_dir / 'include', '-I', ROOT / 'drivers/GopFramebuffer', '-I', plat, '-I', pkg]
+    gop_dir = resolve_driver('GopFramebuffer')
+    dsi_inc = ['-I', dsi_dir / 'include', '-I', gop_dir, '-I', plat, '-I', pkg]
     compile_from_record(cxx_rec, dsi_dir / 'src/QcomDpu9FuxiScanout.cpp', dsi_out / 'QcomDpu9FuxiScanout.o',
                         extra=dsi_inc, is_cpp=True)
     compile_from_record(cxx_rec, dsi_dir / 'src/QcomDsiBacklight.cpp', dsi_out / 'QcomDsiBacklight.o',
