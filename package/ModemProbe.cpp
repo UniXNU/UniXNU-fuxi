@@ -2,10 +2,10 @@
 // Xiaomi 13 (fuxi, SM8550) thin board adapter for UniXNU/QcomSdx70Baseband.
 //
 // Wires:
-//   - /baseband (mav23, chip-id 0x001FE0E1, num-sim-slots=2) & /chosen/coachz-baseband=1 in IODT
-//   - Read-only UFS GPT EFS preload (modemst1, modemst2, fsc, fsg) + RAM write overlay
-//     backed by RMTFS shared window 0x9c900000 (0x280000 bytes, zero flash writes!)
-//   - Read-only UFS FAT modem_b / modem_a carrier/firmware volume + RAM TFTP overlay
+//   - /baseband (mav25, chip-id 0x001F30E1, num-sim-slots=2) & /chosen/coachz-baseband=1 in IODT
+//   - Read-only UFS GPT EFS preload (modemst1, modemst2, fsc, fsg, up to 8 MiB each) + RAM write
+//     overlay backed by RMTFS shared window 0x9c900000 (0x280000 bytes, zero flash writes!)
+//   - Read-only UFS FAT modem_a / modem_b carrier/firmware volume + bounded 8x1 MiB RAM TFTP overlay
 //   - APPS SMMU serialization via AppsSmmuLock (sm8550_apps_smmu_lock/unlock)
 //   - Voice callbacks from AudioProbe (QcomCs35l41Audio VCPM routing)
 //   - Unified GNSS LOC (QMI service 0x10) callbacks on the modem QRTR worker
@@ -39,11 +39,18 @@ volatile uint32_t native_gnss_loc_stats[6];
 
 namespace {
 
+#ifndef CBS_CHIP_ID
+#define CBS_CHIP_ID QCOM_SDX70_MAV25_CHIP_ID
+#endif
+
 constexpr uint64_t kRmtfsSharedPhys = 0x9c900000ULL;
 constexpr uint32_t kRmtfsSharedSize = 0x00280000u;
 constexpr uint32_t kRmtfsSectorBytes = 512u;
 constexpr uint32_t kMaxRmtfsFiles = 4u;
-constexpr uint32_t kMaxRmtfsBytes = 4u * 1024u * 1024u; // cap per EFS partition image
+constexpr uint32_t kMaxRmtfsBytes = 8u * 1024u * 1024u; // Xiaomi 13 modemst1/2/fsg are 8 MiB each
+
+constexpr uint32_t kMaxTftpOverlaySlots = 8u;
+constexpr uint32_t kMaxTftpOverlayBytes = 1u * 1024u * 1024u; // 1 MiB per transient /readwrite/ file
 
 struct RmtfsSlot {
     const char *path;
@@ -216,32 +223,79 @@ int rmtfsWrite(void *, uint32_t fileId, uint32_t sector, uint32_t count, uint64_
 
 void rmtfsClose(void *, uint32_t) {}
 
-// ---- TFTP & Firmware FAT callbacks ----
-void normalizeFatPath(const char *rel, char *out, size_t cap) {
-    while (*rel == '/') ++rel;
-    if (strncmp(rel, "image/", 6) == 0 || strncmp(rel, "IMAGE/", 6) == 0) {
-        strlcpy(out, rel, cap);
-    } else {
-        snprintf(out, cap, "image/%s", rel);
+// ---- TFTP & Firmware FAT callbacks + bounded 8x1 MiB RAM /readwrite/ overlay ----
+struct TftpOverlaySlot {
+    char name[192];
+    uint8_t *data;
+    uint32_t size;
+    uint32_t capacity;
+};
+TftpOverlaySlot gTftpOverlay[kMaxTftpOverlaySlots];
+
+TftpOverlaySlot *findTftpOverlayLocked(const char *relPath) {
+    if (!relPath || !relPath[0]) return nullptr;
+    for (unsigned i = 0; i < kMaxTftpOverlaySlots; ++i) {
+        if (gTftpOverlay[i].name[0] && strcmp(gTftpOverlay[i].name, relPath) == 0) {
+            return &gTftpOverlay[i];
+        }
     }
+    return nullptr;
+}
+
+bool normalizeFatPath(const char *rel, char *out, size_t cap) {
+    if (!rel || !out || cap < 8u) return false;
+    while (*rel == '/') ++rel;
+    if (!*rel) return false;
+    // Strip Qualcomm modem TFTP/firmware mount prefixes left after QcomTftp removes /readonly/ etc.
+    static const char *const kPrefixes[4] = {
+        "firmware/image/",
+        "vendor/firmware_mnt/image/",
+        "vendor/firmware/",
+        "firmware/",
+    };
+    for (unsigned i = 0; i < 4u; ++i) {
+        const size_t plen = strlen(kPrefixes[i]);
+        if (strncmp(rel, kPrefixes[i], plen) == 0) {
+            rel += plen;
+            break;
+        }
+    }
+    // Reject path traversal
+    for (const char *p = rel; *p; ++p) {
+        if (p[0] == '.' && p[1] == '.' && (p == rel || p[-1] == '/') && (p[2] == '\0' || p[2] == '/'))
+            return false;
+        if (*p == '\\') return false;
+    }
+    int n;
+    if (strncmp(rel, "image/", 6) == 0 || strncmp(rel, "IMAGE/", 6) == 0) {
+        n = snprintf(out, cap, "%s", rel);
+    } else {
+        n = snprintf(out, cap, "image/%s", rel);
+    }
+    return n > 0 && static_cast<size_t>(n) < cap;
 }
 
 int tftpStat(void *, const char *relPath, uint32_t *sizeOut) {
     if (!relPath || !sizeOut || !gFatLock) return -EINVAL;
     IOLockLock(gFatLock);
     int rc = -ENOENT;
-    if (ensureModemFatLocked()) {
+    if (TftpOverlaySlot *ov = findTftpOverlayLocked(relPath)) {
+        *sizeOut = ov->size;
+        native_modem_probe_stats[3] = native_modem_probe_stats[3] + 1;
+        rc = 0;
+    } else if (ensureModemFatLocked()) {
         FatFile f{};
-        char path[128];
-        if (fat_open(gFatVol, relPath, &f) == 0) {
+        char path[256];
+        if (normalizeFatPath(relPath, path, sizeof(path)) && fat_open(gFatVol, path, &f) == 0) {
             *sizeOut = f.size;
+            native_modem_probe_stats[3] = native_modem_probe_stats[3] + 1;
+            rc = 0;
+        } else if (fat_open(gFatVol, relPath, &f) == 0) {
+            *sizeOut = f.size;
+            native_modem_probe_stats[3] = native_modem_probe_stats[3] + 1;
             rc = 0;
         } else {
-            normalizeFatPath(relPath, path, sizeof(path));
-            if (fat_open(gFatVol, path, &f) == 0) {
-                *sizeOut = f.size;
-                rc = 0;
-            }
+            native_modem_probe_stats[5] = native_modem_probe_stats[5] + 1;
         }
     }
     IOLockUnlock(gFatLock);
@@ -249,18 +303,24 @@ int tftpStat(void *, const char *relPath, uint32_t *sizeOut) {
 }
 
 int tftpRead(void *, const char *relPath, uint32_t offset, void *dst, uint32_t length, uint32_t *readOut) {
-    if (!relPath || !dst || !gFatLock) return -EINVAL;
+    if (!relPath || (!dst && length) || !gFatLock) return -EINVAL;
     if (readOut) *readOut = 0;
     IOLockLock(gFatLock);
     int rc = -ENOENT;
-    if (ensureModemFatLocked()) {
-        FatFile f{};
-        char path[128];
-        bool ok = (fat_open(gFatVol, relPath, &f) == 0);
-        if (!ok) {
-            normalizeFatPath(relPath, path, sizeof(path));
-            ok = (fat_open(gFatVol, path, &f) == 0);
+    if (TftpOverlaySlot *ov = findTftpOverlayLocked(relPath)) {
+        if (offset >= ov->size) {
+            rc = 0;
+        } else {
+            const uint32_t take = (ov->size - offset < length) ? (ov->size - offset) : length;
+            if (take && ov->data) memcpy(dst, ov->data + offset, take);
+            if (readOut) *readOut = take;
+            rc = 0;
         }
+    } else if (ensureModemFatLocked()) {
+        FatFile f{};
+        char path[256];
+        bool ok = (normalizeFatPath(relPath, path, sizeof(path)) && fat_open(gFatVol, path, &f) == 0);
+        if (!ok) ok = (fat_open(gFatVol, relPath, &f) == 0);
         if (ok) {
             if (offset >= f.size) {
                 rc = 0;
@@ -279,9 +339,51 @@ int tftpRead(void *, const char *relPath, uint32_t offset, void *dst, uint32_t l
     return rc;
 }
 
-int tftpWrite(void *, const char *, uint32_t, const void *, uint32_t) {
-    // Discard transient modem TFTP writes cleanly without touching UFS.
-    return 0;
+int tftpWrite(void *, const char *relPath, uint32_t offset, const void *src, uint32_t length) {
+    // RAM-only bounded overlay (8 slots x 1 MiB) so MPSS /readwrite/mcfg.tmp writes read back cleanly
+    // without ever touching raw UFS modem partitions.
+    if (!relPath || !relPath[0] || (!src && length) || !gFatLock) return -EINVAL;
+    if (strlen(relPath) >= sizeof(gTftpOverlay[0].name)) return -ENAMETOOLONG;
+    if (offset > kMaxTftpOverlayBytes || length > kMaxTftpOverlayBytes - offset) return -EFBIG;
+    IOLockLock(gFatLock);
+    int rc = 0;
+    TftpOverlaySlot *ov = findTftpOverlayLocked(relPath);
+    if (!ov) {
+        for (unsigned i = 0; i < kMaxTftpOverlaySlots; ++i) {
+            if (!gTftpOverlay[i].name[0]) {
+                ov = &gTftpOverlay[i];
+                strlcpy(ov->name, relPath, sizeof(ov->name));
+                ov->size = 0;
+                break;
+            }
+        }
+    }
+    if (!ov) {
+        rc = -ENOSPC;
+    } else {
+        if (offset == 0u) ov->size = 0u;
+        const uint32_t end = offset + length;
+        if (end > ov->capacity) {
+            uint32_t want = ov->capacity ? ov->capacity : 4096u;
+            while (want < end) want = (want > kMaxTftpOverlayBytes / 2u) ? kMaxTftpOverlayBytes : (want * 2u);
+            auto *buf = static_cast<uint8_t *>(IOMallocZeroData(want));
+            if (!buf) {
+                rc = -ENOMEM;
+            } else {
+                if (ov->data && ov->size) memcpy(buf, ov->data, ov->size);
+                if (ov->data) IOFreeData(ov->data, ov->capacity);
+                ov->data = buf;
+                ov->capacity = want;
+            }
+        }
+        if (rc == 0) {
+            if (length && ov->data) memcpy(ov->data + offset, src, length);
+            if (end > ov->size) ov->size = end;
+            native_modem_probe_stats[4] = native_modem_probe_stats[4] + 1;
+        }
+    }
+    IOLockUnlock(gFatLock);
+    return rc;
 }
 
 int fwReadFile(void *, const char *name, void *dst, size_t maxBytes, size_t *outBytes) {
@@ -291,9 +393,8 @@ int fwReadFile(void *, const char *name, void *dst, size_t maxBytes, size_t *out
     int rc = -ENOENT;
     if (ensureModemFatLocked()) {
         FatFile f{};
-        char path[128];
-        normalizeFatPath(name, path, sizeof(path));
-        if (fat_open(gFatVol, path, &f) == 0) {
+        char path[256];
+        if (normalizeFatPath(name, path, sizeof(path)) && fat_open(gFatVol, path, &f) == 0) {
             if (f.size > maxBytes) {
                 rc = -EFBIG;
             } else if (fat_read(gFatVol, &f, 0, dst, f.size) == 0) {
@@ -314,16 +415,17 @@ int fwStatFile(void *, const char *name, uint64_t *sizeOut) {
     IOLockLock(gFatLock);
     int rc = -ENOENT;
     if (ensureModemFatLocked()) {
-        char path[128];
-        normalizeFatPath(name, path, sizeof(path));
-        if (gFatCachedValid && strcmp(gFatCachedName, path) == 0) {
-            *sizeOut = gFatCachedFile.size;
-            rc = 0;
-        } else if (fat_open(gFatVol, path, &gFatCachedFile) == 0) {
-            strlcpy(gFatCachedName, path, sizeof(gFatCachedName));
-            gFatCachedValid = true;
-            *sizeOut = gFatCachedFile.size;
-            rc = 0;
+        char path[256];
+        if (normalizeFatPath(name, path, sizeof(path))) {
+            if (gFatCachedValid && strcmp(gFatCachedName, path) == 0) {
+                *sizeOut = gFatCachedFile.size;
+                rc = 0;
+            } else if (fat_open(gFatVol, path, &gFatCachedFile) == 0) {
+                strlcpy(gFatCachedName, path, sizeof(gFatCachedName));
+                gFatCachedValid = true;
+                *sizeOut = gFatCachedFile.size;
+                rc = 0;
+            }
         }
     }
     IOLockUnlock(gFatLock);
@@ -335,23 +437,24 @@ int fwReadRange(void *, const char *name, uint64_t offset, void *dst, size_t len
     IOLockLock(gFatLock);
     int rc = -ENOENT;
     if (ensureModemFatLocked()) {
-        char path[128];
-        normalizeFatPath(name, path, sizeof(path));
-        if (!gFatCachedValid || strcmp(gFatCachedName, path) != 0) {
-            if (fat_open(gFatVol, path, &gFatCachedFile) == 0) {
-                strlcpy(gFatCachedName, path, sizeof(gFatCachedName));
-                gFatCachedValid = true;
-            } else {
-                gFatCachedValid = false;
+        char path[256];
+        if (normalizeFatPath(name, path, sizeof(path))) {
+            if (!gFatCachedValid || strcmp(gFatCachedName, path) != 0) {
+                if (fat_open(gFatVol, path, &gFatCachedFile) == 0) {
+                    strlcpy(gFatCachedName, path, sizeof(gFatCachedName));
+                    gFatCachedValid = true;
+                } else {
+                    gFatCachedValid = false;
+                }
             }
-        }
-        if (gFatCachedValid) {
-            if (offset > gFatCachedFile.size || length > gFatCachedFile.size - offset) {
-                rc = -EINVAL;
-            } else if (fat_read(gFatVol, &gFatCachedFile, static_cast<uint32_t>(offset), dst, length) == 0) {
-                rc = 0;
-            } else {
-                rc = -EIO;
+            if (gFatCachedValid) {
+                if (offset > gFatCachedFile.size || length > gFatCachedFile.size - offset) {
+                    rc = -EINVAL;
+                } else if (fat_read(gFatVol, &gFatCachedFile, static_cast<uint32_t>(offset), dst, length) == 0) {
+                    rc = 0;
+                } else {
+                    rc = -EIO;
+                }
             }
         }
     }
@@ -380,7 +483,7 @@ void onLocData(void *, uint32_t srcNode, uint32_t srcPort, const uint8_t *, uint
     native_gnss_loc_stats[5] = length;
 }
 
-// ---- IODT /baseband (Mav23) & /chosen/coachz-baseband properties ----
+// ---- IODT /baseband (Mav25) & /chosen/coachz-baseband properties ----
 void publishBasebandDtNodes() {
     if (IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane)) {
         const uint32_t one = 1u;
@@ -401,14 +504,22 @@ void publishBasebandDtNodes() {
     IORegistryEntry *bb = OSTypeAlloc(IORegistryEntry);
     if (bb && bb->init()) {
         bb->setName("baseband", gIODTPlane);
-        static const char kCompat[] = "baseband,mav23";
-        static const char kModel[]  = "mav23";
-        const uint32_t chipId = QCOM_SDX70_DEFAULT_CHIP_ID;
+        static const char kCompat[] = "baseband,mav25";
+        static const char kModel[]  = "mav25";
+        static const char kTransport[] = "pcie";
+        const uint32_t chipId = CBS_CHIP_ID;
+        const uint32_t bbClass = 3u;
+        const uint32_t imeisv = 60u;
         const uint32_t simSlots = 2u;
+        const uint8_t zeroImei[32] = {};
         if (OSData *d = OSData::withBytes(kCompat, sizeof(kCompat))) { bb->setProperty("compatible", d); d->release(); }
-        if (OSData *d = OSData::withBytes(kModel, sizeof(kModel))) { bb->setProperty("model", d); d->release(); }
-        if (OSData *d = OSData::withBytes(&chipId, sizeof(chipId))) { bb->setProperty("chip-id", d); d->release(); }
+        if (OSData *d = OSData::withBytes(kModel, sizeof(kModel))) { bb->setProperty("model", d); bb->setProperty("baseband-chipset", d); d->release(); }
+        if (OSData *d = OSData::withBytes(kTransport, sizeof(kTransport))) { bb->setProperty("transport", d); d->release(); }
+        if (OSData *d = OSData::withBytes(&chipId, sizeof(chipId))) { bb->setProperty("chip-id", d); bb->setProperty("baseband-chip-id", d); d->release(); }
+        if (OSData *d = OSData::withBytes(&bbClass, sizeof(bbClass))) { bb->setProperty("class", d); d->release(); }
+        if (OSData *d = OSData::withBytes(&imeisv, sizeof(imeisv))) { bb->setProperty("imeisv", d); d->release(); }
         if (OSData *d = OSData::withBytes(&simSlots, sizeof(simSlots))) { bb->setProperty("num-sim-slots", d); d->release(); }
+        if (OSData *d = OSData::withBytes(zeroImei, sizeof(zeroImei))) { bb->setProperty("device-imei", d); d->release(); }
         (void)bb->attachToParent(dtRoot, gIODTPlane);
     }
     OSSafeReleaseNULL(bb);
@@ -478,7 +589,7 @@ void modemThread(void *, wait_result_t) {
     cfg.gnss.on_loc_data = onLocData;
 
     cfg.smmu_output_bits = 0; // auto from SMMU_IDR2
-    cfg.cbs_chip_id = QCOM_SDX70_DEFAULT_CHIP_ID;
+    cfg.cbs_chip_id = CBS_CHIP_ID;
     cfg.enable_ims_sim2 = true;
     cfg.enable_wan = true;
 

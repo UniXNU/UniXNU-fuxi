@@ -285,6 +285,10 @@ boot_partition_bytes = 201326592
 kernel-ctrr-to-be-enabled = 0
 "coachz-baseband" = 1
 
+[adt.chosen.bytes]
+# 48-byte preboot manifest key for V57AP Baseband/Mav25 + System/Library/Caches/apticket.der.
+"boot-manifest-hash" = "46555849494f5332375635374241534542414e4400000000000000000000000000000000000000000000000000000001"
+
 [adt.defaults.u32]
 vmm-present = 1
 sleep-disabled = 1
@@ -293,6 +297,7 @@ sleep-disabled = 1
 [adt.product.string]
 model = "V57AP"
 "artwork-display-gamut" = "sRGB"
+"baseband-chipset" = "mav25"
 
 [adt.product.u32]
 "udid-version" = 2
@@ -316,10 +321,18 @@ device_type = "buttons"
 "home-button-type" = 2
 
 [adt.baseband.string]
-compatible = "baseband,mav23"
+compatible = "baseband,mav25"
 device_type = "baseband"
-model = "mav23"
+model = "mav25"
+"baseband-chipset" = "mav25"
+transport = "pcie"
 
 [adt.baseband.u32]
-"chip-id" = 2089185
-"baseband-chip-id" = 2089185
+"chip-id" = 2044129
+"baseband-chip-id" = 2044129
+class = 3
+imeisv = 60
+"num-sim-slots" = 2
+
+[adt.baseband.bytes]
+"device-imei" = "0000000000000000000000000000000000000000000000000000000000000000"

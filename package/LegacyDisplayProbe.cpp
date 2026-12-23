@@ -94,6 +94,13 @@ extern "C" volatile int32_t native_modem_probe_stats[8] __attribute__((weak_impo
 extern "C" volatile int32_t native_sdx70_boot_stats[16] __attribute__((weak_import));
 extern "C" volatile uint32_t native_gnss_loc_stats[6] __attribute__((weak_import));
 extern "C" volatile int32_t native_xigua_service[28] __attribute__((weak_import));
+extern "C" volatile uint32_t native_xigua_control[20] __attribute__((weak_import));
+extern "C" volatile int32_t native_xigua_uim[12] __attribute__((weak_import));
+extern "C" volatile int32_t native_radio_status[4][8] __attribute__((weak_import));
+extern "C" volatile int32_t native_ipa_init[20] __attribute__((weak_import));
+extern "C" volatile int32_t native_ipa_ap[16] __attribute__((weak_import));
+extern "C" volatile int32_t native_ipa_publish[12] __attribute__((weak_import));
+extern "C" volatile int32_t native_ipa_notify[12] __attribute__((weak_import));
 extern "C" volatile int32_t native_video_stats[24] __attribute__((weak_import));
 extern "C" volatile int native_vtpv_stats[4] __attribute__((weak_import));
 extern "C" volatile int32_t native_video_alloc[5] __attribute__((weak_import));
@@ -699,9 +706,10 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                      (int)native_mic_capture[0], (int)native_mic_capture[3], (int)native_mic_capture[5]);
             printf("%s\n", abuf);
             if (&native_modem_probe_stats) {
-                printf("[fuxi-modem t=%us] st=%d rc=%d efs=%d gnss=%u/%u/%u/%u xigua=%d/%d/%d\n",
+                printf("[fuxi-modem t=%us] st=%d rc=%d efs=%d tftp=%d/%d/%d gnss=%u/%u/%u/%u xigua=%d/%d/%d\n",
                        sec, (int)native_modem_probe_stats[0], (int)native_modem_probe_stats[1],
-                       (int)native_modem_probe_stats[2],
+                       (int)native_modem_probe_stats[2], (int)native_modem_probe_stats[3],
+                       (int)native_modem_probe_stats[4], (int)native_modem_probe_stats[5],
                        &native_gnss_loc_stats ? native_gnss_loc_stats[0] : 0u,
                        &native_gnss_loc_stats ? native_gnss_loc_stats[1] : 0u,
                        &native_gnss_loc_stats ? native_gnss_loc_stats[4] : 0u,
@@ -720,6 +728,24 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                            (unsigned)native_sdx70_boot_stats[10], (int)native_sdx70_boot_stats[11],
                            (int)native_sdx70_boot_stats[12], (int)native_sdx70_boot_stats[13],
                            (unsigned)native_sdx70_boot_stats[14], (int)native_sdx70_boot_stats[15]);
+                }
+                if (&native_ipa_init && &native_ipa_ap && &native_ipa_publish && &native_ipa_notify) {
+                    printf("[fuxi-ipa t=%us] init=%d/%d/%d/%d ap=%d/%d/%d pub=%d/%d/%d ntf=%d/%d/%d | ctrl=%u/%u/%u uim=%d/%d/%d radio=%d/%d,%d/%d\n",
+                           sec,
+                           (int)native_ipa_init[0], (int)native_ipa_init[1], (int)native_ipa_init[2], (int)native_ipa_init[3],
+                           (int)native_ipa_ap[0], (int)native_ipa_ap[11], (int)native_ipa_ap[12],
+                           (int)native_ipa_publish[0], (int)native_ipa_publish[10], (int)native_ipa_publish[11],
+                           (int)native_ipa_notify[0], (int)native_ipa_notify[4], (int)native_ipa_notify[7],
+                           &native_xigua_control ? native_xigua_control[0] : 0u,
+                           &native_xigua_control ? native_xigua_control[1] : 0u,
+                           &native_xigua_control ? native_xigua_control[2] : 0u,
+                           &native_xigua_uim ? (int)native_xigua_uim[0] : -1,
+                           &native_xigua_uim ? (int)native_xigua_uim[1] : -1,
+                           &native_xigua_uim ? (int)native_xigua_uim[3] : -1,
+                           &native_radio_status ? (int)native_radio_status[0][0] : -1,
+                           &native_radio_status ? (int)native_radio_status[0][1] : -1,
+                           &native_radio_status ? (int)native_radio_status[1][0] : -1,
+                           &native_radio_status ? (int)native_radio_status[1][1] : -1);
                 }
             }
             if (&native_video_stats) {

@@ -529,6 +529,7 @@ def main():
     bb_out = OUT / 'qcom-sdx70-baseband'
     bb_out.mkdir(parents=True, exist_ok=True)
     bb_inc = [
+        '-DCBS_CHIP_ID=0x001F30E1u',
         '-I', sdx70_dir / 'include', '-I', sdx70_dir / 'transport',
         '-I', sdx70_dir / 'ipa', '-I', sdx70_dir / 'commcenter', '-I', sdx70_dir / 'ims',
         '-I', pkg, '-I', ROOT / 'kits/ArmSmmu4K', '-Wno-error', '-w',

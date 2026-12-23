@@ -27,6 +27,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tomllib
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -302,6 +303,58 @@ def build_apple_auth_store(device, work, pagesize):
     }
 
 
+def _der_wrap(tag: bytes, body: bytes) -> bytes:
+    size = len(body)
+    if size < 0x80:
+        length = bytes([size])
+    else:
+        n = (size.bit_length() + 7) // 8
+        length = bytes([0x80 | n]) + size.to_bytes(n, 'big')
+    return tag + length + body
+
+
+def _der_private_tag(name: str) -> bytes:
+    num = int.from_bytes(name.encode('ascii'), 'big')
+    digits = []
+    while True:
+        digits.insert(0, num & 0x7F)
+        num >>= 7
+        if not num:
+            break
+    return bytes([0xFF] + [d | 0x80 for d in digits[:-1]] + digits[-1:])
+
+
+def _der_int(val: int) -> bytes:
+    return _der_wrap(b'\x02', val.to_bytes(val.bit_length() // 8 + 1, 'big'))
+
+
+def _der_named(name: str, val_der: bytes) -> bytes:
+    return _der_wrap(_der_private_tag(name), _der_wrap(b'\x30', _der_wrap(b'\x16', name.encode('ascii')) + val_der))
+
+
+def build_unsigned_im4m(board_id: int = 0x08, chip_id: int = 0x8150, ecid: int = 1) -> bytes:
+    """Unsigned ASN.1 DER IM4M fallback matching V57AP BBUEUR25Loader identity."""
+    props = b''.join(
+        _der_named(k, _der_int(v))
+        for k, v in (('BORD', board_id), ('CEPO', 0), ('CHIP', chip_id), ('ECID', ecid), ('SDOM', 1))
+    )
+    manifest = _der_named('MANB', _der_wrap(b'\x31', _der_named('MANP', _der_wrap(b'\x31', props))))
+    return _der_wrap(
+        b'\x30',
+        _der_wrap(b'\x16', b'IM4M') + _der_int(0) + _der_wrap(b'\x31', manifest)
+        + _der_wrap(b'\x04', b'') + _der_wrap(b'\x30', b''),
+    )
+
+
+def _board_boot_manifest_hex(device: Path) -> str:
+    board = tomllib.loads((device / 'board.toml').read_text())
+    raw = board.get('adt', {}).get('chosen', {}).get('bytes', {}).get('boot-manifest-hash', '')
+    cleaned = ''.join(raw.split()).upper()
+    if len(cleaned) != 96 or any(c not in '0123456789ABCDEF' for c in cleaned):
+        raise SystemExit(f'board.toml missing valid 48-byte [adt.chosen.bytes] boot-manifest-hash: {raw!r}')
+    return cleaned
+
+
 def build_cellular_agent(device, work, pagesize):
     bb_dir = device / 'drivers/QcomSdx70Baseband'
     src = bb_dir / 'userspace/QcomCellularAgent.mm'
@@ -310,8 +363,10 @@ def build_cellular_agent(device, work, pagesize):
     stage = work / 'cellular'
     bin_dir = stage / 'bin'
     daemons_dir = stage / 'daemons'
+    bbfw_dir = stage / 'bbfw'
     bin_dir.mkdir(parents=True, exist_ok=True)
     daemons_dir.mkdir(parents=True, exist_ok=True)
+    bbfw_dir.mkdir(parents=True, exist_ok=True)
 
     sdk = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
     binary = bin_dir / 'fuxi-cellular'
@@ -323,8 +378,12 @@ def build_cellular_agent(device, work, pagesize):
         '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-deprecated-declarations',
         '-DQCOM_CELLULAR_AGENT_LABEL="org.unixnu.fuxi.cellular"',
         '-DQCOM_CELLULAR_AGENT_PATH="/usr/libexec/fuxi-cellular"',
+        '-DQCOM_BBFW_MANIFEST_PATH="/private/var/ngpu/bbfw/manifest.hex"',
+        '-DQCOM_BBFW_APTICKET_PATH="/private/var/ngpu/bbfw/apticket.der"',
         f'-I{bb_dir / "commcenter"}',
+        f'-I{bb_dir / "userspace"}',
         str(src),
+        '-lz',
         '-framework', 'Foundation',
         '-framework', 'CoreTelephony',
         '-framework', 'SystemConfiguration',
@@ -344,6 +403,10 @@ def build_cellular_agent(device, work, pagesize):
         '--entitlements', str(ent), str(binary))
     cdhash = verified_cdhash(binary)
 
+    manifest_hex = _board_boot_manifest_hex(device)
+    (bbfw_dir / 'manifest.hex').write_text(manifest_hex + '\n')
+    (bbfw_dir / 'apticket.der').write_bytes(build_unsigned_im4m(board_id=0x08, chip_id=0x8150, ecid=1))
+
     plist = {
         'Label': 'org.unixnu.fuxi.cellular',
         'ProgramArguments': ['/usr/libexec/fuxi-cellular'],
@@ -357,6 +420,8 @@ def build_cellular_agent(device, work, pagesize):
     return {
         'bin_dir': bin_dir,
         'daemons_dir': daemons_dir,
+        'bbfw_dir': bbfw_dir,
+        'manifest_hex': manifest_hex,
         'cdhash': cdhash,
         'sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
     }
@@ -443,6 +508,7 @@ def _runtime_fingerprint(request: dict, device: Path, tree: Path, pagesize: int,
     h.update(json.dumps(spec, sort_keys=True).encode() + b'\0')
 
     device_entries = [
+        device / 'board.toml',
         device / 'scripts/build-fuxi-runtime.py',
         device / 'scripts/build-wifi-userspace.py',
         device / 'scripts/build-bluetooth-userspace.py',
@@ -622,15 +688,21 @@ def main():
                 'compat': auth_res['compat'],
             }
 
-        # 4. QcomCellularAgent (fuxi-cellular LaunchDaemon for SDX70 CommCenter).
+        # 4. QcomCellularAgent (fuxi-cellular LaunchDaemon + Mav25 preboot manifest/apticket fallback).
         if request.get('cellular', True) and addon is not None:
             cell_res = build_cellular_agent(device, work, pagesize)
             candidate = work / 'cellular-addon.bin'
-            script('addon-add-dir.py', addon, candidate, 'bin', cell_res['bin_dir'])
+            script('addon-add-dir.py', addon, candidate,
+                   'bin', cell_res['bin_dir'],
+                   'bbfw', cell_res['bbfw_dir'])
             addon = out / 'gpuaddon.bin'
             candidate.replace(addon)
             owner_daemon_dirs.append(cell_res['daemons_dir'])
-            summary['cellular'] = {'cdhash': cell_res['cdhash'], 'sha256': cell_res['sha256']}
+            summary['cellular'] = {
+                'cdhash': cell_res['cdhash'],
+                'sha256': cell_res['sha256'],
+                'manifest_hex': cell_res['manifest_hex'],
+            }
 
         # 5. Wi-Fi userspace + merged 16 KiB-signed OS xpc/launchd.plist containing ALL owner daemons.
         if request.get('wifi_tool') and addon is not None:
