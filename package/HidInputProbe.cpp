@@ -89,6 +89,7 @@ volatile uint32_t native_hid_input_command;
 char native_hid_input_registry[512];
 char native_hid_input_props[256];
 extern volatile uint32_t native_legacy_transfer_calls;
+extern volatile uint32_t native_legacy_direct[14];
 volatile uint64_t *native_touch_report_ring;
 volatile uint32_t native_touch_report_count;
 
@@ -99,7 +100,7 @@ static uint64_t autoNext, autoFrequency;
 static uint64_t counterNow(void) {uint64_t v; __asm__ volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(v)); return v;}
 
 bool native_hid_input_requested(void) {
-    if (native_legacy_transfer_calls < 2) return false;
+    if (native_legacy_transfer_calls + native_legacy_direct[0] < 2) return false;
     if (!autoConfigured) {
         autoConfigured = 1; autoFirst = 0; autoCount = 1; autoInterval = 20;
         PE_parse_boot_argn("offline-hid-auto-home", &autoFirst, sizeof(autoFirst));

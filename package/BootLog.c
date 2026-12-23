@@ -27,6 +27,9 @@ extern volatile int32_t native_dpu9_stats[8] __attribute__((weak_import));
 extern volatile uint32_t native_dpu9_ubwc_diag[10] __attribute__((weak_import));
 extern volatile int32_t native_dpu9_ubwc_mode __attribute__((weak_import));
 extern volatile uint32_t native_legacy_formats[10] __attribute__((weak_import));
+extern volatile uint32_t native_legacy_direct[14] __attribute__((weak_import));
+extern volatile uint32_t native_legacy_transfer_calls __attribute__((weak_import));
+extern volatile uint32_t fuxi_diag_heartbeat[4] __attribute__((weak_import));
 extern volatile int32_t native_appsync_sb_stage __attribute__((weak_import));
 extern volatile int32_t native_appsync_sb_status __attribute__((weak_import));
 extern volatile uint32_t native_wifi_aspm[6] __attribute__((weak_import));
@@ -35,6 +38,7 @@ enum {
     kLogBlock = 4096u,
     kLogMsgFirst = 1u,
     kLogMsgBlocks = 255u,       /* 1,044,480 B msgbuf window */
+    kLogEarlyFirst = 256u,      /* immutable early-boot snapshot (+1 MiB) */
     kLogChunkBlocks = 16u,      /* 64 KiB streaming buffer */
     kLogPeriodMs = 2000u,
     kLogVersion = 2u,
@@ -58,6 +62,13 @@ struct fuxi_ufs_log_hdr {
     int32_t appsync_sb_stage;
     int32_t appsync_sb_status;
     uint32_t wifi_aspm[6];
+    uint32_t direct_flips;
+    uint32_t transfer_calls;
+    uint32_t early_rel;
+    uint32_t early_bytes;
+    uint32_t early_bufx;
+    uint32_t early_wraps;
+    uint32_t diag_heartbeat[4];
 };
 
 volatile uint32_t boot_log_state;   /* 0 waiting, 1 open, 2 disabled, 3 refused */
@@ -72,6 +83,10 @@ static int gThreadStarted;
 static int32_t gLastBufx = -1;
 static int32_t gLastSize = -1;
 static uint32_t gWraps;
+static int gEarlySaved;
+static uint32_t gEarlyBytes;
+static uint32_t gEarlyBufx;
+static uint32_t gEarlyWraps;
 
 static uint8_t *gHdr;
 static uint8_t *gChunk;
@@ -142,34 +157,18 @@ static int boot_log_try_open(void) {
     return 1;
 }
 
-static uint32_t boot_log_write_msgbuf(int32_t *out_size, int32_t *out_bufx) {
-    struct boot_log_msgbuf *m = msgbufp;
-    if (!m || !m->msg_bufc || m->msg_size <= 0) {
-        *out_size = 0;
-        *out_bufx = 0;
-        return 0u;
-    }
-    const int32_t size = m->msg_size;
-    int32_t bufx = m->msg_bufx;
-    if (bufx < 0 || bufx >= size) bufx = 0;
-    if (gLastBufx >= 0 && bufx < gLastBufx) gWraps++;
-    *out_size = size;
-    *out_bufx = bufx;
-
+static uint32_t boot_log_write_msgbuf_at(uint32_t base_rel, int32_t size, int32_t bufx) {
     const uint32_t max_bytes = kLogMsgBlocks * kLogBlock;
     const uint32_t total = ((uint32_t)size < max_bytes) ? (uint32_t)size : max_bytes;
-    /* Only re-write msgbuf blocks when new bytes arrived (still always write header). */
-    if (bufx == gLastBufx && size == gLastSize) return total;
-
-    const char *ring = m->msg_bufc;
+    const char *ring = msgbufp->msg_bufc;
     uint32_t start = (uint32_t)bufx;
     if ((uint32_t)size > max_bytes) {
         /* Keep the newest max_bytes ending at bufx. */
         start = ((uint32_t)bufx + (uint32_t)size - max_bytes) % (uint32_t)size;
     }
 
-    uint32_t written = 0;
-    uint32_t rel = kLogMsgFirst;
+    uint32_t written = 0u;
+    uint32_t rel = base_rel;
     while (written < total) {
         const uint32_t remain = total - written;
         const uint32_t chunk_bytes = remain < gChunkBytes ? remain : gChunkBytes;
@@ -189,6 +188,39 @@ static uint32_t boot_log_write_msgbuf(int32_t *out_size, int32_t *out_bufx) {
         written += chunk_bytes;
         rel += chunk_blocks;
     }
+    return written;
+}
+
+static uint32_t boot_log_write_msgbuf(int32_t *out_size, int32_t *out_bufx) {
+    struct boot_log_msgbuf *m = msgbufp;
+    if (!m || !m->msg_bufc || m->msg_size <= 0) {
+        *out_size = 0;
+        *out_bufx = 0;
+        return 0u;
+    }
+    const int32_t size = m->msg_size;
+    int32_t bufx = m->msg_bufx;
+    if (bufx < 0 || bufx >= size) bufx = 0;
+    if (gLastBufx >= 0 && bufx < gLastBufx) gWraps++;
+    *out_size = size;
+    *out_bufx = bufx;
+
+    const uint32_t max_bytes = kLogMsgBlocks * kLogBlock;
+    const uint32_t total = ((uint32_t)size < max_bytes) ? (uint32_t)size : max_bytes;
+    /* Only re-write msgbuf blocks when new bytes arrived (still always write header). */
+    if (bufx == gLastBufx && size == gLastSize) return total;
+
+    /* Keep updating early snapshot at rel=256 until msgbuf nears wrap (>= 96 KiB) or wraps once. */
+    if (!gEarlySaved && gWindowBlocks >= (uint64_t)(kLogEarlyFirst + kLogMsgBlocks)) {
+        gEarlyBytes = boot_log_write_msgbuf_at(kLogEarlyFirst, size, bufx);
+        gEarlyBufx = (uint32_t)bufx;
+        gEarlyWraps = gWraps;
+        if (gWraps > 0u || (uint32_t)bufx >= 96u * 1024u) {
+            gEarlySaved = 1;
+        }
+    }
+
+    const uint32_t written = boot_log_write_msgbuf_at(kLogMsgFirst, size, bufx);
     gLastBufx = bufx;
     gLastSize = size;
     return written;
@@ -230,6 +262,15 @@ static void boot_log_flush_round(void) {
     h->appsync_sb_status = &native_appsync_sb_status ? native_appsync_sb_status : -1;
     if (&native_wifi_aspm) {
         for (unsigned i = 0; i < 6u; ++i) h->wifi_aspm[i] = native_wifi_aspm[i];
+    }
+    h->direct_flips = &native_legacy_direct ? native_legacy_direct[0] : 0u;
+    h->transfer_calls = &native_legacy_transfer_calls ? native_legacy_transfer_calls : 0u;
+    h->early_rel = gEarlySaved ? kLogEarlyFirst : 0u;
+    h->early_bytes = gEarlyBytes;
+    h->early_bufx = gEarlyBufx;
+    h->early_wraps = gEarlyWraps;
+    if (&fuxi_diag_heartbeat) {
+        for (unsigned i = 0; i < 4u; ++i) h->diag_heartbeat[i] = fuxi_diag_heartbeat[i];
     }
 
     if (native_ufs_log_write(0u, 1u, gHdr) && native_ufs_log_sync()) {

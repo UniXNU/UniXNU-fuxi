@@ -625,6 +625,8 @@ static void fuxiLogIokitBusy(unsigned sec, bool &quietReported) {
     printf("%s\n", line);
 }
 
+extern "C" volatile uint32_t fuxi_diag_heartbeat[4] = {};
+
 static void fuxiStallDiagThread(void *, wait_result_t) {
     thread_set_thread_name(current_thread(), "fuxi-stall-diag");
     unsigned interval = 10;
@@ -632,14 +634,18 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
     if (!interval) thread_terminate(current_thread());
     if (interval < 5) interval = 5;
     if (interval > 60) interval = 60;
+    fuxi_diag_heartbeat[0] = 1;
     IOSleep(35000);
     unsigned sec = 35;
     bool quietReported = false;
     // Sample every 10 s during initial boot bring-up (first 6 rounds), then relax to 30 s in steady state.
     for (unsigned round = 0; ; ++round) {
         if (!customInterval && round == 6) interval = 30;
+        fuxi_diag_heartbeat[0] = 2u + round * 4u;
         fuxiLogIokitBusy(sec, quietReported);
+        fuxi_diag_heartbeat[0] = 3u + round * 4u;
         fuxi_stall_diag_tick(sec);
+        fuxi_diag_heartbeat[0] = 4u + round * 4u;
         // fuxi probe: WiFi bring-up state (WifiProbe.cpp stats/endpoint/MHI words, layouts documented there).
         printf("[fuxi-wifi t=%us] st=%d link=%x id=%x ms=%u | ep=%d %x %x | mhi=%d %x %x %x %x %x %x %x\n", sec,
                (int)native_wifi_stats[0], native_wifi_stats[13], native_wifi_stats[15], native_wifi_stats[16],
@@ -693,19 +699,27 @@ static void fuxiDpuDiagThread(void *, wait_result_t) {
     thread_set_thread_name(current_thread(), "fuxi-dpu-diag");
     static constexpr unsigned kDelaysMs[3] = {5000, 70000, 30000};
     unsigned elapsed = 0;
+    fuxi_diag_heartbeat[1] = 1;
     for (unsigned i = 0; i < 3; ++i) {
         IOSleep(kDelaysMs[i]);
         elapsed += kDelaysMs[i] / 1000u;
+        fuxi_diag_heartbeat[1] = 2u + i * 2u;
         fuxiDpuDiagLog(elapsed);
+        fuxi_diag_heartbeat[1] = 3u + i * 2u;
     }
     thread_terminate(current_thread());
 }
 
 static void fuxiDisplayDiagThread(void *, wait_result_t) {
-    // Only switch to text console if zero frames have transferred after 45 s (and repeat once at 75 s).
+    // Only switch to text console if zero frames have transferred (CPU copy or DPU9 direct scanout) after 45 s.
+    fuxi_diag_heartbeat[2] = 1;
     IOSleep(45000);
     for (unsigned round = 0; round < 2; ++round) {
-        if (native_legacy_transfer_calls != 0) break;
+        if (native_legacy_transfer_calls != 0 || native_legacy_direct[0] != 0) {
+            fuxi_diag_heartbeat[2] = 100u + round;
+            break;
+        }
+        fuxi_diag_heartbeat[2] = 2u + round;
         const unsigned sec = round == 0 ? 45 : 75;
         if (round == 0) {
             disableConsoleOutput = FALSE;
@@ -746,7 +760,10 @@ void native_legacy_display_late_probe(void) {
     if (&qcom_dpu9_fuxi_backend_probe) qcom_dpu9_fuxi_backend_probe();
     {
         thread_t thread = nullptr;
-        if (kernel_thread_start(fuxiDisplayDiagThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
+        if (kernel_thread_start(fuxiDisplayDiagThread, nullptr, &thread) == KERN_SUCCESS) {
+            fuxi_diag_heartbeat[3] |= 4u;
+            thread_deallocate(thread);
+        }
     }
     native_keystore_probe();
     if (&unixnu_fairplay_pager_init) unixnu_fairplay_pager_init();
@@ -862,17 +879,21 @@ void native_legacy_display_late_probe(void) {
                         native_legacy_display_checkpoint();
                         // Start SM8550 TSENS thermal sampler and 3-domain EPSS CPU/L3/LPDDR5X governor before GPU & launchd.
                         {
-                            unsigned dpuMode = 0, dpuScanout = 0;
+                            unsigned dpuMode = 0, dpuScanout = 2;
                             PE_parse_boot_argn("dpu", &dpuMode, sizeof(dpuMode));
                             PE_parse_boot_argn("dpu-scanout", &dpuScanout, sizeof(dpuScanout));
                             if (dpuMode || dpuScanout) {
                                 thread_t dpuDiag = nullptr;
-                                if (kernel_thread_start(fuxiDpuDiagThread, nullptr, &dpuDiag) == KERN_SUCCESS)
+                                if (kernel_thread_start(fuxiDpuDiagThread, nullptr, &dpuDiag) == KERN_SUCCESS) {
+                                    fuxi_diag_heartbeat[3] |= 1u;
                                     thread_deallocate(dpuDiag);
+                                }
                             }
                             thread_t stallDiag = nullptr;
-                            if (kernel_thread_start(fuxiStallDiagThread, nullptr, &stallDiag) == KERN_SUCCESS)
+                            if (kernel_thread_start(fuxiStallDiagThread, nullptr, &stallDiag) == KERN_SUCCESS) {
+                                fuxi_diag_heartbeat[3] |= 2u;
                                 thread_deallocate(stallDiag);
+                            }
                         }
                         sheng_thermal_probe();
                         sheng_thermal_level_probe();
