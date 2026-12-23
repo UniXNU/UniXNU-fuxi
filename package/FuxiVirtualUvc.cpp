@@ -295,7 +295,9 @@ public:
                 if (port->attach(this)) {
                     if (port->start(this)) {
                         ports[i] = port;
-                        port->registerService();
+                        // Call IOService::registerService directly to bypass AppleUSBHostPort's
+                        // IOUSBHostFamily __DATA_CONST lookup that faults on unfixed 0x0010... pointer.
+                        port->IOService::registerService(0);
                         gUvcStats.portsCreated++;
                     } else {
                         port->detach(this);

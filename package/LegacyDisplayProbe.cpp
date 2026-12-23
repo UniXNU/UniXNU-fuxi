@@ -90,6 +90,9 @@ extern "C" {extern volatile uint32_t native_wifi_stats[29]; extern volatile uint
 extern "C" volatile uint32_t native_touch_contacts, native_touch_hid_reports, native_touch_irq_stats[4];
 extern "C" volatile int native_touch_last_x, native_touch_last_y;
 extern "C" volatile int32_t native_haptics_stats[10];
+extern "C" volatile int32_t native_modem_probe_stats[8] __attribute__((weak_import));
+extern "C" volatile uint32_t native_gnss_loc_stats[6] __attribute__((weak_import));
+extern "C" volatile int32_t native_xigua_service[28] __attribute__((weak_import));
 
 static IOService *pendingLegacyDisplay;
 static IOService *activeGOPPresenter, *activeGOPNub;
@@ -677,17 +680,31 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
         {
             char abuf[256];
             snprintf(abuf, sizeof abuf,
-                     "[fuxi-audio t=%us] fixup=%u/%u appsync=%d/%d,%d/%d | stage=%d amps=%#x ioa2=%d(st=%d ctl=%d buf=%d) | mic=%d(id=%#x cap=%d/%d pk=%d)",
+                     "[fuxi-audio t=%us] fixup=%u/%u appsync=%d/%d,%d/%d | stage=%d pd=%d st1=%d smmu=%#x amps=%#x ioa2=%d(st=%d ctl=%d buf=%d) | mic=%d(id=%#x cap=%d/%d pk=%d)",
                      sec,
                      cs_text_fixup_parsed, cs_text_fixup_applied,
                      native_appsync_lib_stage, native_appsync_lib_status,
                      native_appsync_sb_stage, native_appsync_sb_status,
-                     (int)native_audio_stats[0], (unsigned)native_audio_stats[6],
+                     (int)native_audio_stats[0], (int)native_audio_stats[10],
+                     (int)native_audio_stats[1], (unsigned)native_audio_stats[9],
+                     (unsigned)native_audio_stats[6],
                      (int)native_audio_service[0], (int)native_audio_service[1],
                      (int)native_audio_service[3], (int)native_audio_service[5],
                      (int)native_mic_stats[0], (unsigned)native_mic_stats[9],
                      (int)native_mic_capture[0], (int)native_mic_capture[3], (int)native_mic_capture[5]);
             printf("%s\n", abuf);
+            if (&native_modem_probe_stats) {
+                printf("[fuxi-modem t=%us] st=%d rc=%d efs=%d gnss=%u/%u/%u/%u xigua=%d/%d/%d\n",
+                       sec, (int)native_modem_probe_stats[0], (int)native_modem_probe_stats[1],
+                       (int)native_modem_probe_stats[2],
+                       &native_gnss_loc_stats ? native_gnss_loc_stats[0] : 0u,
+                       &native_gnss_loc_stats ? native_gnss_loc_stats[1] : 0u,
+                       &native_gnss_loc_stats ? native_gnss_loc_stats[4] : 0u,
+                       &native_gnss_loc_stats ? native_gnss_loc_stats[5] : 0u,
+                       &native_xigua_service ? (int)native_xigua_service[0] : -99,
+                       &native_xigua_service ? (int)native_xigua_service[1] : -99,
+                       &native_xigua_service ? (int)native_xigua_service[3] : -99);
+            }
         }
         IOSleep(interval * 1000u);
         sec += interval;

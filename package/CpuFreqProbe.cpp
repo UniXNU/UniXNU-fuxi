@@ -282,6 +282,8 @@ struct MemBcmState {
     bool ready;
     bool inFlight;
     unsigned inFlightCmds;
+    uint64_t inFlightStartNs;
+    uint32_t timeouts;
     uint32_t pendingTier, pendingMc0, pendingSh0, pendingAcv;
     uint32_t tier, mc0Vote, sh0Vote, acvVote, sends;
 };
@@ -520,20 +522,37 @@ bool memBcmTcsComplete(unsigned cmdCount) {
     return cmdCount > 0;
 }
 
+static uint64_t bcmNowNs(void) {
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    return ns;
+}
+
 void reclaimMemBcmInFlight() {
     if (!gMemBcm.ready || !gMemBcm.rscVa || !gMemBcm.inFlight) return;
     // The governor retains the lock until completion; never reacquire here.
-    if (!memBcmTcsComplete(gMemBcm.inFlightCmds)) return;
+    const bool completed = memBcmTcsComplete(gMemBcm.inFlightCmds);
+    if (!completed) {
+        const uint64_t elapsed = bcmNowNs() - gMemBcm.inFlightStartNs;
+        if (elapsed < 200000000ull) return;
+        // Never leak sm8550_apps_smmu_lock forever if TCS completion IRQ/status never latches.
+        gMemBcm.timeouts++;
+        printf("[fuxi-cpufreq] memBcm TCS timeout after %llu ms (to=%u), releasing AppsSmmuLock\n",
+               (unsigned long long)(elapsed / 1000000ull), gMemBcm.timeouts);
+    }
     QcomRpmhWrite writes[16];
     const unsigned m = qcom_rpmh_finish(&gMemBcm.layout, kRscSharedTcs, writes, 16);
     for (unsigned i = 0; i < m; ++i) wr32(gMemBcm.rscVa, kRscTcsOffset + writes[i].offset, writes[i].value);
-    gMemBcm.tier = gMemBcm.pendingTier;
-    gMemBcm.mc0Vote = gMemBcm.pendingMc0;
-    gMemBcm.sh0Vote = gMemBcm.pendingSh0;
-    gMemBcm.acvVote = gMemBcm.pendingAcv;
-    ++gMemBcm.sends;
+    if (completed) {
+        gMemBcm.tier = gMemBcm.pendingTier;
+        gMemBcm.mc0Vote = gMemBcm.pendingMc0;
+        gMemBcm.sh0Vote = gMemBcm.pendingSh0;
+        gMemBcm.acvVote = gMemBcm.pendingAcv;
+        ++gMemBcm.sends;
+    }
     gMemBcm.inFlight = false;
     gMemBcm.inFlightCmds = 0;
+    gMemBcm.inFlightStartNs = 0;
     sm8550_apps_smmu_unlock();
 }
 
@@ -594,6 +613,7 @@ bool applyMemBcmTier(uint32_t tier) {
     for (unsigned i = 0; i < n; ++i) wr32(gMemBcm.rscVa, kRscTcsOffset + writes[i].offset, writes[i].value);
     gMemBcm.inFlight = true;
     gMemBcm.inFlightCmds = count;
+    gMemBcm.inFlightStartNs = bcmNowNs();
     gMemBcm.pendingTier = tier;
     gMemBcm.pendingMc0 = mc0Vote;
     gMemBcm.pendingSh0 = sh0Vote;
@@ -1088,12 +1108,12 @@ void governorThread(void *, wait_result_t) {
             }
             ++loggedWindows;
             if (loggedWindows <= 12 || (loggedWindows <= 120 && loggedWindows % 6 == 0)) {
-                printf("[fuxi-cpufreq] w%u d0=%uMHz(%u%%) d1=%uMHz(%u%%) d2=%uMHz(%u%%) L3=%uMHz memT=%u(s%u) boosts=%u disp=%u temp=%d/%d/%dC\n",
+                printf("[fuxi-cpufreq] w%u d0=%uMHz(%u%%) d1=%uMHz(%u%%) d2=%uMHz(%u%%) L3=%uMHz memT=%u(s%u,to%u,fl%u) boosts=%u disp=%u temp=%d/%d/%dC\n",
                        loggedWindows,
                        native_cpufreq_gov[1], native_cpufreq_gov[2],
                        native_cpufreq_gov[4], native_cpufreq_gov[5],
                        native_cpufreq_gov[7], native_cpufreq_gov[8],
-                       gL3.votedKHz / 1000, gMemBcm.tier, gMemBcm.sends, native_cpufreq_boosts,
+                       gL3.votedKHz / 1000, gMemBcm.tier, gMemBcm.sends, gMemBcm.timeouts, gMemBcm.inFlight ? 1u : 0u, native_cpufreq_boosts,
                        displayOn ? 1u : 0u,
                        native_thermal_now[0] == kThermalNone ? -1 : native_thermal_now[0] / 1000,
                        native_thermal_now[1] == kThermalNone ? -1 : native_thermal_now[1] / 1000,

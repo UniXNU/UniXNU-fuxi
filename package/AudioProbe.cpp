@@ -924,22 +924,35 @@ void rpcReceive(void *ctx, const uint8_t *data, uint32_t length) {
 
 void startAudioPd() {
     static const ShengAdspClient client = {rpcState, rpcReceive};
+    native_audio_stats[10] = 1;
     ShengAdspChannel *ch = nullptr;
-    for (int i = 0; i < 900 && !ch; ++i) {
+    for (int i = 0; i < 300 && !ch; ++i) {
         ch = sheng_adsp_channel ? sheng_adsp_channel("fastrpcglink-apps-dsp", 2048, 24, 0, &client, nullptr) : nullptr;
         if (!ch) IOSleep(100);
     }
-    if (!ch) return;
-    for (int i = 0; i < 900 && !__atomic_load_n(&gRpcUp, __ATOMIC_ACQUIRE); ++i) IOSleep(100);
-    if (!__atomic_load_n(&gRpcUp, __ATOMIC_ACQUIRE)) return;
+    if (!ch) {
+        IOLog("[fuxi-audio] startAudioPd: fastrpcglink channel unavailable\n");
+        native_audio_stats[10] = -1;
+        return;
+    }
+    native_audio_stats[10] = 2;
+    for (int i = 0; i < 300 && !__atomic_load_n(&gRpcUp, __ATOMIC_ACQUIRE); ++i) IOSleep(100);
+    if (!__atomic_load_n(&gRpcUp, __ATOMIC_ACQUIRE)) {
+        IOLog("[fuxi-audio] startAudioPd: fastrpcglink up timeout\n");
+        native_audio_stats[10] = -2;
+        return;
+    }
+    native_audio_stats[10] = 3;
     {
         AppsSmmuLock smmuLock;
+        native_audio_stats[10] = 4;
         struct smmu_io io = {reinterpret_cast<void *>(gAudio.smmu.va), smmuRd, smmuWr};
         for (unsigned i = 0; i < sizeof kRpcStreams / sizeof *kRpcStreams; ++i) {
             struct smmu_plan plan = smmu_plan_bypass(&io, kRpcStreams[i], kRpcPa, 4096);
             (void)(plan.error ? plan.error : smmu_configure_bypass(&io, &plan, kRpcStreams[i]));
         }
     }
+    native_audio_stats[10] = 5;
     IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(kRpcPa, 4096, kIODirectionInOut);
     IOMemoryMap *map = md ? md->map(kIOMapWriteCombineCache) : nullptr;
     if (map) {
@@ -955,12 +968,17 @@ void startAudioPd() {
         w[20] = 0x0064706f69647561ull; // "audiopd\0"
         __asm__ volatile("dsb sy" ::: "memory");
         RpcMsg msg = {pid, pid, 0x3a3, 1, (8u << 24) | (3u << 16), base, 4096};
+        native_audio_stats[10] = 6;
         (void)sheng_adsp_send(ch, &msg, sizeof msg);
         for (int i = 0; i < 30 && __atomic_load_n(&gRpcRet, __ATOMIC_ACQUIRE) == 0x7fffffff; ++i) IOSleep(100);
+        native_audio_stats[10] = 7;
+        IOLog("[fuxi-audio] startAudioPd: ret=%d rx=%d\n",
+              __atomic_load_n(&gRpcRet, __ATOMIC_ACQUIRE), __atomic_load_n(&gRpcRx, __ATOMIC_ACQUIRE));
         map->release();
     }
     if (md) md->release();
     __atomic_store_n(&gSharedRpcCh, ch, __ATOMIC_RELEASE);
+    native_audio_stats[10] = 8;
 }
 
 bool publishPureKernelAudio() {

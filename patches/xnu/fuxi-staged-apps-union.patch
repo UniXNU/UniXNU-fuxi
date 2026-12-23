@@ -85,7 +85,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	 * deterministic bindfs volume UUIDs and fsids, then preserve the database across subsequent reboots for fast boot.
 +	 * Boot-arg ls-drop=1 forces a one-off rebuild.
 +	 * Status: -2 kept (marker present), removed * 1000 + data containers looked at, or -errno. */
-+	static const char marker[] = "/private/var/ngpu/ls-store-v2";
++	static const char marker[] = "/private/var/ngpu/ls-store-v3";
 +	static const char *const parents[] = {"/private/var/mobile/Containers/Data/InternalDaemon", "/private/var/containers/Data/InternalDaemon",
 +		                              "/private/var/containers/Data/System"};
 +	static const char prefix[] = "com.apple.LaunchServices-";
@@ -141,9 +141,9 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	}
 -	(void)native_gpu_addon_write(marker, (const uint8_t *)"1\n", 2, 0644, ctx);
 -	native_ls_store_status = removed;
-+	int marker_err = native_gpu_addon_write(marker, (const uint8_t *)"v2\n", 3, 0644, ctx);
++	int marker_err = native_gpu_addon_write(marker, (const uint8_t *)"v3\n", 3, 0644, ctx);
 +	if (marker_err == ENOENT && !(marker_err = native_gpu_addon_parents(p, scratch, marker))) {
-+		marker_err = native_gpu_addon_write(marker, (const uint8_t *)"v2\n", 3, 0644, ctx);
++		marker_err = native_gpu_addon_write(marker, (const uint8_t *)"v3\n", 3, 0644, ctx);
 +	}
 +	native_ls_store_status = removed * 1000 + looked;
 +	printf("[fuxi-ls] dropped %d LaunchServices store(s) across %d containers (force=%u marker_err=%d)\n",
