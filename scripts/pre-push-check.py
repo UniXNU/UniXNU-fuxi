@@ -128,11 +128,12 @@ def check_configs():
     boot_log = (DEVICE / 'package/BootLog.c').read_text()
     if 'FXUFSLOG' not in boot_log or 'native_ufs_log_open' not in boot_log:
         raise CheckFailure('BootLog.c must implement persistent FXUFSLOG via native_ufs_log_open/write/sync')
-    vm_match = re.search(r'vmm-hide=([A-Za-z0-9_,.-]+)', joined_policy)
+    vmm_patch = (DEVICE / 'patches/xnu/fuxi-vmm-present-proc-filter.patch').read_text()
+    vm_match = re.search(r'native_vmm_hide_default\[\]\s*=\s*"([^"]+)"', vmm_patch)
     if not vm_match or 'backboardd' not in vm_match.group(1).split(','):
-        raise CheckFailure('BootWatchdogPolicy.c vmm-hide must include backboardd (forces BGRA direct scanout)')
-    if len(vm_match.group(1)) > 255:
-        raise CheckFailure(f'BootWatchdogPolicy.c vmm-hide list exceeds 255 bytes: {len(vm_match.group(1))}')
+        raise CheckFailure('fuxi-vmm-present-proc-filter.patch native_vmm_hide_default must include backboardd (forces BGRA direct scanout)')
+    if len(vm_match.group(1)) > 767:
+        raise CheckFailure(f'fuxi-vmm-present-proc-filter.patch native_vmm_hide_default exceeds 767 bytes: {len(vm_match.group(1))}')
     diag_export = (DEVICE / 'package/BootDiagExport.c').read_text()
     if 'unixnu_dpu_ubwc_scanout' not in diag_export:
         raise CheckFailure('BootDiagExport.c must export hw.unixnu_dpu_ubwc_scanout for NativeMetal UBWC 4.0')

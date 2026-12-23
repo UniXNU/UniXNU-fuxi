@@ -33,14 +33,14 @@ static const char policy_tail[] __attribute__((section("__DATA_CONST,__const")))
 // GNSS locationd, AppleAuthStore auth/iCloud/APNS, and native battery/thermal reporting.
 static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
     "com.apple.photoanalysisd,com.apple.mediaanalysisd,com.apple.mediastream.mstreamd,"
-    "com.apple.icloud.searchpartyd,com.apple.findmy.findmybeaconingd,com.apple.financed,"
+    "com.apple.findmy.findmybeaconingd,"
     "com.apple.softwareupdateservicesd,com.apple.ndoagent,com.apple.biomesyncd,"
-    "com.apple.email.maild,com.apple.eyereliefd,com.apple.fairplayd.A2,"
+    "com.apple.eyereliefd,com.apple.fairplayd.A2,"
     "com.apple.mobile.obliteration,com.apple.coreduetd,com.apple.perfpowermetricd,"
     "com.apple.siriinferenced,com.apple.siriknowledged,com.apple.siriactionsd,"
     "com.apple.duetexpertd,com.apple.modelcatalogd,com.apple.coresymbolicationd,"
     "com.apple.fairplayd.H2,com.apple.aonsensed,com.apple.filesystems.fskitd,"
-    "com.apple.pfd,com.apple.nearbyd,com.apple.mobile.backupd,com.apple.lskdd";
+    "com.apple.pfd,com.apple.lskdd";
 
 // Always-on board switches (pexpert/gen/bootargs.c reads these after the bootloader command line,
 // which always wins so any switch can be overridden at boot). Keeps board.toml kernel_args well
@@ -57,10 +57,7 @@ char PE_builtin_boot_args[] =
     "gpu-owned-coherent=1 disable-watchdogd=1 offline-legacy-cpu-present=1 sheng-video=1 "
     "vm_compressor=2 lite=1 no-lc=1 jetsam-min-mb=256 "
     "ios-auth-compat=1 ios-store-compat=1 unixnu-fp-pager=1 thid_should_crash=0 "
-    "disable-jobs=com.apple.ReportMemoryException "
-    "vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd,apsd,"
-    "identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,sharingd,rapportd,"
-    "ControlCenter,wifip2pd,Weather,WeatherWidget,backboardd"
+    "disable-jobs=com.apple.ReportMemoryException"
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
     " armcpu-edge=1 platform-sleep=1 thermal-level=1 board-clock=7"
 #endif

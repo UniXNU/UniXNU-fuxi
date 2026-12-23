@@ -28,7 +28,7 @@ index fb0b67c..aeae540 100644
  
 +extern const char *proc_best_name(proc_t p);
 +volatile uint32_t native_vmm_hide_hits = 0;
-+static const char native_vmm_hide_default[] = "adid,fairplayd,fairplayd.H2,fairplaydeviceidentityd,akd,absd,Preferences,AppStore,appstored,itunesstored,storekitd,amsaccountsd,appleaccountd,audiomxd,hapticd,mediaplaybackd,mediaserverd,AudioConverterService,cameracaptured,wifip2pd,sharingd,rapportd";
++static const char native_vmm_hide_default[] = "adid,fairplayd,fairplayd.H2,fairplaydeviceidentityd,akd,absd,corebrightnessd,apsd,identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,Preferences,AppStore,appstored,itunesstored,itunescloudd,storekitd,amsaccountsd,appleaccountd,Music,audiomxd,hapticd,mediaplaybackd,mediaserverd,AudioConverterService,cameracaptured,ControlCenter,wifip2pd,sharingd,rapportd,Weather,WeatherWidget,backboardd";
 +
 +static bool
 +native_vmm_present_hidden_in_list(const char *list, const char *pname)
@@ -60,11 +60,11 @@ index fb0b67c..aeae540 100644
  
  	vmm_present = !!vmm_present;
 +	if (vmm_present != 0 && req != NULL && req->p != NULL) {
-+		static char vmm_hide[256];
++		static char vmm_hide[768];
 +		static int vmm_hide_state; /* 0 unread, 1 reading, 2 default, 3 boot-arg */
 +		int state = __atomic_load_n(&vmm_hide_state, __ATOMIC_ACQUIRE);
 +		const char *active_list = native_vmm_hide_default;
-+		char fallback[256];
++		char fallback[768];
 +		if (state < 2) {
 +			int expected = 0;
 +			if (__atomic_compare_exchange_n(&vmm_hide_state, &expected, 1, false,

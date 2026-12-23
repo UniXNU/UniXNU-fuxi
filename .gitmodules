@@ -46,3 +46,6 @@
 [submodule "drivers/AppleAuthStore"]
 	path = drivers/AppleAuthStore
 	url = https://github.com/UniXNU/AppleAuthStore.git
+[submodule "drivers/AppleKeyStoreState"]
+	path = drivers/AppleKeyStoreState
+	url = https://github.com/UniXNU/AppleKeyStoreState.git

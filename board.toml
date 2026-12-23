@@ -295,6 +295,7 @@ model = "V57AP"
 "artwork-display-gamut" = "sRGB"
 
 [adt.product.u32]
+"udid-version" = 2
 "thin-bezel" = 1
 "artwork-device-subtype" = 2622
 "ui-reachability" = 1
