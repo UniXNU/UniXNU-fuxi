@@ -94,6 +94,10 @@ extern "C" volatile int32_t native_modem_probe_stats[8] __attribute__((weak_impo
 extern "C" volatile int32_t native_sdx70_boot_stats[16] __attribute__((weak_import));
 extern "C" volatile uint32_t native_gnss_loc_stats[6] __attribute__((weak_import));
 extern "C" volatile int32_t native_xigua_service[28] __attribute__((weak_import));
+extern "C" volatile int32_t native_video_stats[24] __attribute__((weak_import));
+extern "C" volatile int native_vtpv_stats[4] __attribute__((weak_import));
+extern "C" volatile int32_t native_video_alloc[5] __attribute__((weak_import));
+extern "C" char native_video_fw_error[6][200] __attribute__((weak_import));
 
 static IOService *pendingLegacyDisplay;
 static IOService *activeGOPPresenter, *activeGOPNub;
@@ -717,6 +721,20 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                            (int)native_sdx70_boot_stats[12], (int)native_sdx70_boot_stats[13],
                            (unsigned)native_sdx70_boot_stats[14], (int)native_sdx70_boot_stats[15]);
                 }
+            }
+            if (&native_video_stats) {
+                printf("[fuxi-video t=%us] st=%d err=%d dom=%#x core=%d irq=%d fw=%d vote=%#x cc=%#x scm=%d/%#x live=%d ref=%d vtpv=%d/%d%s%s\n",
+                       sec, (int)native_video_stats[0], (int)native_video_stats[1],
+                       (unsigned)native_video_stats[2], (int)native_video_stats[5],
+                       (int)native_video_stats[3], (int)native_video_stats[10],
+                       (unsigned)native_video_stats[14], (unsigned)native_video_stats[11],
+                       (int)native_video_stats[12], (unsigned)native_video_stats[13],
+                       (int)native_video_stats[17],
+                       &native_video_alloc ? (int)native_video_alloc[0] : 0,
+                       &native_vtpv_stats ? native_vtpv_stats[0] : -9,
+                       &native_vtpv_stats ? native_vtpv_stats[1] : -9,
+                       (&native_video_fw_error && native_video_fw_error[0][0]) ? " fwerr=" : "",
+                       (&native_video_fw_error && native_video_fw_error[0][0]) ? native_video_fw_error[0] : "");
             }
         }
         IOSleep(interval * 1000u);

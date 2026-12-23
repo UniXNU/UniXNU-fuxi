@@ -235,19 +235,27 @@ bool vote()
         if (!qcom_cmd_db_find(db, kCmdDbSize, "MM1", &mm1)) native_video_stats[14] |= 4;
         ok = native_video_stats[14] == 7;
         AppsSmmuLock guard;
-        auto send = [&](uint32_t address, uint32_t value) {
+        if (!guard.ready()) ok = false;
+        auto send = [&](uint32_t address, uint32_t value) -> bool {
             QcomRpmhWrite writes[16];
             const unsigned n = qcom_rpmh_active_request(&layout, kOwnedTcs, &address, &value, 1, writes, 16);
+            if (!n) return false;
             for (unsigned i = 0; i < n; ++i) wr(v.rsc, kRscTcs + writes[i].offset, writes[i].value);
-            IOSleep(2);
+            const uint32_t bit = 1u << kOwnedTcs;
+            bool done = false;
+            for (unsigned ms = 0; ms < 50; ++ms) {
+                if (rd(v.rsc, kRscTcs + layout.irq_status) & bit) { done = true; break; }
+                IOSleep(1);
+            }
             const unsigned m = qcom_rpmh_finish(&layout, kOwnedTcs, writes, 16);
             for (unsigned i = 0; i < m; ++i) wr(v.rsc, kRscTcs + writes[i].offset, writes[i].value);
+            return done;
         };
         if (ok) {
-            send(mxc.address, mxcLevel);
-            send(mmcx.address, mmcxLevel);
-            // bcm_mm1 has an enable mask: BCM_TCS_CMD(commit, valid, vote_x 0, vote_y enable_mask 1)
-            send(mm1.address, 1u << 30 | 1u << 29 | 1u);
+            ok = send(mxc.address, mxcLevel) &&
+                 send(mmcx.address, mmcxLevel) &&
+                 // bcm_mm1 has an enable mask: BCM_TCS_CMD(commit, valid, vote_x 0, vote_y enable_mask 1)
+                 send(mm1.address, 1u << 30 | 1u << 29 | 1u);
         }
     }
     unmap(dbw);
@@ -540,6 +548,7 @@ int QcomIrisDeviceAllocate(uint64_t bytes, QcomIrisBuffer *b)
     if (!memory) {refused(1, 0); return -ENOMEM;}
     if (const IOReturn wired = memory->prepare(); wired != kIOReturnSuccess) {refused(2, (int)wired); memory->release(); return -ENOMEM;}
     bzero(memory->getBytesNoCopy(), (size_t)bytes);
+    cleanToPoc(memory->getBytesNoCopy(), (size_t)bytes);
     uint32_t iova = 0;
     const int rc = mapPrepared(memory, 0, bytes, 4096, &iova);
     if (rc) {refused(3, rc); memory->complete(); memory->release(); return rc;}
@@ -647,6 +656,7 @@ bool start()
             region, ((UINT64_C(1) << v.mmu.arena.config.output_bits) - 1) & ~UINT64_C(4095));
         if (!memory || memory->prepare() != kIOReturnSuccess) {if (memory) memory->release(); fail(StQueues, -ENOMEM); return false;}
         bzero(memory->getBytesNoCopy(), region);
+        cleanToPoc(memory->getBytesNoCopy(), region);
         uint32_t iova = 0;
         const int rc = mapPrepared(memory, 0, region, 1u << 20, &iova);
         if (rc) {memory->complete(); memory->release(); fail(StQueues, rc); return false;}
@@ -676,6 +686,9 @@ bool start()
     thread_deallocate(thread);
     __atomic_store_n(&v.ready, true, __ATOMIC_RELEASE);
     native_video_stats[0] = StReady;
+    printf("[fuxi-video] ready stage=%d bank=%u asid=%u oas=%u uc=%#x/%u\n",
+           (int)native_video_stats[0], v.domain.bank, v.domain.asid,
+           v.mmu.arena.config.output_bits, v.uc.iova, region);
     return true;
 }
 }  // namespace
@@ -686,5 +699,11 @@ extern "C" void sheng_video_probe(void)
     unsigned enabled = 1;   /* sheng-video=0 leaves the VPU off and VideoToolbox its own codecs */
     PE_parse_boot_argn("sheng-video", &enabled, sizeof enabled);
     if (!enabled) return;
-    if (start() && qcom_iris_video_publish) qcom_iris_video_publish();
+    if (start()) {
+        if (qcom_iris_video_publish) qcom_iris_video_publish();
+    } else {
+        printf("[fuxi-video] failed stage=%d err=%d dom=%#x mmu=%#x\n",
+               (int)native_video_stats[0], (int)native_video_stats[1],
+               (unsigned)native_video_stats[2], (unsigned)native_video_stats[15]);
+    }
 }
