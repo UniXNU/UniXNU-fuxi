@@ -14,19 +14,22 @@
 #endif
 #endif
 
-/* Official MiCode Xiaomi 13 (fuxi) hardware thermal ceilings (millidegrees Celsius). */
+/* Official MiCode Xiaomi 13 (fuxi, kalama-thermal.dtsi / sm8550.dtsi) thermal ceilings (millidegrees C). */
 enum {
-    FUXI_THERM_BOOST_MAX_MC     = 75000,  /* Compact phone CPU boost ceiling */
-    FUXI_THERM_XO_WARN_MC       = 78000,  /* pmk8550_xo_therm passive throttle */
-    FUXI_THERM_XO_CRIT_MC       = 80000,  /* pmk8550_xo_therm critical clamp */
-    FUXI_THERM_DDR_CRIT_MC      = 90000,  /* DDR hard ceiling */
-    FUXI_THERM_GPU_CRIT_MC      = 95000,  /* Adreno 740 critical ceiling */
-    FUXI_THERM_MODEM_WARN_MC    = 102000, /* SDX70 MPSS passive ceiling */
-    FUXI_THERM_MODEM_CRIT_MC    = 105000, /* SDX70 MPSS critical ceiling */
-    FUXI_THERM_GOLD_WARN_MC     = 108000, /* Gold/Prime passive emergency */
-    FUXI_THERM_GOLD_CRIT_MC     = 110000, /* Gold/Prime critical shutdown */
-    FUXI_THERM_SILVER_WARN_MC   = 110000, /* Silver passive emergency */
-    FUXI_THERM_SILVER_CRIT_MC   = 112000  /* Silver critical shutdown */
+    FUXI_THERM_BOOST_MAX_MC      = 95000,  /* SM8550 cpu-*-step / turbo ceiling (matches UniXNU-sheng) */
+    FUXI_THERM_XO_WARN_MC        = 78000,  /* pmk8550_xo_therm passive throttle (hyst 8 C -> clears < 70 C) */
+    FUXI_THERM_XO_WARN_HYST_MC   = 8000,
+    FUXI_THERM_XO_CRIT_MC        = 80000,  /* pmk8550_xo_therm critical hotplug/clamp (hyst 10 C -> clears < 70 C) */
+    FUXI_THERM_XO_CRIT_HYST_MC   = 10000,
+    FUXI_THERM_DDR_TRIP_MC       = 90000,  /* kalama-thermal.dtsi ddr0-config trip (hyst 5 C -> clears < 85 C) */
+    FUXI_THERM_DDR_CLEAR_MC      = 85000,
+    FUXI_THERM_GPU_CRIT_MC       = 95000,  /* kalama-thermal.dtsi gpuss-0..7 (hyst 5 C; enforced by GpuDcvsPolicy.h) */
+    FUXI_THERM_MODEM_WARN_MC     = 102000, /* SDX70 MPSS passive ceiling (modem-only, does not clamp CPU/GPU) */
+    FUXI_THERM_MODEM_CRIT_MC     = 105000, /* SDX70 MPSS critical ceiling (modem-only, does not clamp CPU/GPU) */
+    FUXI_THERM_GOLD_WARN_MC      = 108000, /* Gold/Prime passive emergency */
+    FUXI_THERM_GOLD_CRIT_MC      = 110000, /* Gold/Prime critical shutdown */
+    FUXI_THERM_SILVER_WARN_MC    = 110000, /* Silver passive emergency */
+    FUXI_THERM_SILVER_CRIT_MC    = 112000  /* Silver critical shutdown */
 };
 
 /* Check thermal snapshot freshness, tolerating <= 100 ms forward clock skew. */
@@ -41,26 +44,45 @@ static inline int sheng_thermal_snapshot_fresh(
     return (sample_ns - now_ns) <= 100000000ull;
 }
 
-/* Update DDR/mem-thermal hysteresis state (Xiaomi 13 handheld envelope: trip 80 C, clear < 75 C;
- * hard MiCode DDR ceiling 90 C enforced via ThermalLevel / pressure). */
+/* Update DDR/mem-thermal hysteresis state (MiCode kalama-thermal.dtsi ddr0-config: trip 90 C, clear < 85 C). */
 static inline void sheng_thermal_mem_update(int *active, int32_t mem_mc)
 {
     if (!active) return;
     if (mem_mc == THERMAL_NONE) {
         *active = 0;
-    } else if (mem_mc >= 80000) {
+    } else if (mem_mc >= FUXI_THERM_DDR_TRIP_MC) {
         *active = 1;
-    } else if (mem_mc < 75000) {
+    } else if (mem_mc < FUXI_THERM_DDR_CLEAR_MC) {
         *active = 0;
     }
 }
 
-/* Mainboard pmk8550_xo_therm (78 C warn / 80 C crit) safety clamp multiplier (% of non-turbo max). */
-static inline uint32_t fuxi_thermal_xo_cap_pct(int32_t xo_mc)
+/* Update stateful pmk8550_xo_therm hysteresis tier (MiCode kalama-thermal.dtsi xo-therm):
+ *   tier 0: nominal
+ *   tier 1: passive (trip 78 C, hyst 8 C -> clears < 70 C; maps to pressure >= 3 / APC1 + msm_gpu clamp)
+ *   tier 2: critical (trip 80 C, hyst 10 C -> clears < 70 C; maps to pressure >= 4 / APC1 hotplug clamp)
+ * An unreadable sensor (THERMAL_NONE) clears immediately so sleep/fault cannot hold a stale latch. */
+static inline uint32_t fuxi_thermal_xo_update(uint8_t *tier, int32_t xo_mc)
 {
-    if (xo_mc == THERMAL_NONE || xo_mc < FUXI_THERM_XO_WARN_MC) return 100u;
-    if (xo_mc >= FUXI_THERM_XO_CRIT_MC) return 50u;
-    return 70u;
+    if (!tier) return 0u;
+    if (xo_mc == THERMAL_NONE) {
+        *tier = 0u;
+        return 0u;
+    }
+    const int32_t crit_thr = (*tier >= 2u)
+        ? (FUXI_THERM_XO_CRIT_MC - FUXI_THERM_XO_CRIT_HYST_MC)
+        : FUXI_THERM_XO_CRIT_MC;
+    const int32_t warn_thr = (*tier >= 1u)
+        ? (FUXI_THERM_XO_WARN_MC - FUXI_THERM_XO_WARN_HYST_MC)
+        : FUXI_THERM_XO_WARN_MC;
+    if (xo_mc >= crit_thr) {
+        *tier = 2u;
+    } else if (xo_mc >= warn_thr) {
+        *tier = 1u;
+    } else {
+        *tier = 0u;
+    }
+    return *tier;
 }
 
 /* Distinguish genuine heavy rendering from light 60/120 Hz compositor/spinner redraws. */
@@ -93,7 +115,13 @@ static inline uint32_t sheng_cpufreq_mem_tier(
     return 0u;
 }
 
-/* Domain-aware active thermal cap (% of non-turbo max) for Xiaomi 13 (fuxi) handheld envelope. */
+/* Domain-aware active thermal cap (% of non-turbo max), aligned with SM8550 silicon / MiCode kalama-thermal.dtsi
+ * and UniXNU-sheng:
+ * - Board safety overrides always win: SLEEPING (4) -> E floor / P 50%; TRAPPING (3) -> E floor / P 65%.
+ * - E-cluster (d0, 3xA510 on separate VDD_APC0 rail) sheds progressively at d0 90/94/98 C or P 95/98/102 C.
+ * - Gold (d1) stays 100% below 98 C and ramps smoothly 100% -> 65% across 98..106 C (HW LMh regulates sub-ms).
+ * - Prime (d2) stays 100% below 100 C and ramps smoothly 100% -> 65% across 100..107 C.
+ * - DDR mem-thermal active (>= 90 C, clears < 85 C) bounds d1/d2 to <= 85% and d0 to <= 66%. */
 static inline uint32_t sheng_thermal_domain_cap_pct(
     unsigned domain,
     int32_t domain_mc,
@@ -110,37 +138,37 @@ static inline uint32_t sheng_thermal_domain_cap_pct(
     if (domain == 0u) {
         if (e_shed_enabled) {
             (void)p_lmh_active;
-            if ((domain_mc != THERMAL_NONE && domain_mc >= 80000) ||
-                (p_hot_mc != THERMAL_NONE && p_hot_mc >= 86000)) {
+            if ((domain_mc != THERMAL_NONE && domain_mc >= 98000) ||
+                (p_hot_mc != THERMAL_NONE && p_hot_mc >= 102000)) {
                 pct = 73u;
-            } else if ((domain_mc != THERMAL_NONE && domain_mc >= 76000) ||
-                       (p_hot_mc != THERMAL_NONE && p_hot_mc >= 82000)) {
+            } else if ((domain_mc != THERMAL_NONE && domain_mc >= 94000) ||
+                       (p_hot_mc != THERMAL_NONE && p_hot_mc >= 98000)) {
                 pct = 83u;
-            } else if ((domain_mc != THERMAL_NONE && domain_mc >= 72000) ||
-                       (p_hot_mc != THERMAL_NONE && p_hot_mc >= 78000)) {
+            } else if ((domain_mc != THERMAL_NONE && domain_mc >= 90000) ||
+                       (p_hot_mc != THERMAL_NONE && p_hot_mc >= 95000)) {
                 pct = 89u;
             }
-        } else if (domain_mc != THERMAL_NONE && domain_mc >= 78000) {
-            if (domain_mc >= 88000) pct = 60u;
-            else pct = 100u - (uint32_t)(((uint64_t)(domain_mc - 78000) * 40ull) / 10000ull);
+        } else if (domain_mc != THERMAL_NONE && domain_mc >= 98000) {
+            if (domain_mc >= 106000) pct = 65u;
+            else pct = 100u - (uint32_t)(((uint64_t)(domain_mc - 98000) * 35ull) / 8000ull);
         }
         if (mem_thermal_active && pct > 66u) pct = 66u;
         return pct;
     }
 
     if (domain == 1u) {
-        if (domain_mc != THERMAL_NONE && domain_mc >= 78000) {
-            if (domain_mc >= 88000) pct = 60u;
-            else pct = 100u - (uint32_t)(((uint64_t)(domain_mc - 78000) * 40ull) / 10000ull);
+        if (domain_mc != THERMAL_NONE && domain_mc >= 98000) {
+            if (domain_mc >= 106000) pct = 65u;
+            else pct = 100u - (uint32_t)(((uint64_t)(domain_mc - 98000) * 35ull) / 8000ull);
         }
     } else {
-        if (domain_mc != THERMAL_NONE && domain_mc >= 80000) {
-            if (domain_mc >= 90000) pct = 60u;
-            else pct = 100u - (uint32_t)(((uint64_t)(domain_mc - 80000) * 40ull) / 10000ull);
+        if (domain_mc != THERMAL_NONE && domain_mc >= 100000) {
+            if (domain_mc >= 107000) pct = 65u;
+            else pct = 100u - (uint32_t)(((uint64_t)(domain_mc - 100000) * 35ull) / 7000ull);
         }
     }
 
-    if (mem_thermal_active && pct > 80u) pct = 80u;
+    if (mem_thermal_active && pct > 85u) pct = 85u;
     return pct;
 }
 
@@ -304,10 +332,13 @@ static inline uint32_t sheng_mem_bcm_effective_max_tier(
     else if (p_hot_mc >= 84000) hot = 1u;
     else if (p_hot_mc < 80000) hot = 0u;
     if (st) st->hot_latch = hot;
-    if (!enabled || policy_max_tier <= 1u) return policy_max_tier;
+    if (policy_max_tier <= 1u) return policy_max_tier;
+    /* MiCode kalama-thermal.dtsi ddr0-config (90 C / 5 C hyst -> &ddr_cdev): cap DDR tier unconditionally. */
+    if (mem_thermal_active != 0) return 1u;
+    if (!enabled) return policy_max_tier;
     if (game_knee_active) return 1u;
     if (render_framing && gpu_busy_pm >= 500u &&
-        (hot != 0u || mem_thermal_active != 0 || live_therm_level >= 2u)) {
+        (hot != 0u || live_therm_level >= 2u)) {
         return 1u;
     }
     return policy_max_tier;
@@ -657,125 +688,6 @@ static inline uint32_t sheng_gold_shed_update(
                                      pressure_level, dt_ns, 0u, 0u);
 }
 
-/* GPU DCVS thermal ceiling with 2 C hysteresis (Xiaomi 13 handheld envelope: 72/76/80 C). */
-struct sheng_gpu_thermal_state {
-    uint8_t tier;
-};
-
-static inline unsigned sheng_gpu_thermal_cap_level(
-    struct sheng_gpu_thermal_state *st,
-    int32_t gpu_mc,
-    uint32_t pressure_level,
-    unsigned top_level,
-    int thermal_enabled)
-{
-    unsigned cap = top_level < 1u ? 1u : top_level;
-    if (thermal_enabled && st) {
-        static const int32_t kTrips[3] SHENG_THERMAL_RO_CONST = {72000, 76000, 80000};
-        static const uint8_t kTierCap[4] SHENG_THERMAL_RO_CONST = {8u, 7u, 6u, 4u};
-        static const int32_t kHyst = 2000;
-        unsigned tier = 0u;
-        if (gpu_mc != THERMAL_NONE) {
-            for (unsigned t = 0u; t < 3u; ++t) {
-                const int32_t thr = st->tier > t ? kTrips[t] - kHyst : kTrips[t];
-                if (gpu_mc < thr) break;
-                tier = t + 1u;
-            }
-        }
-        st->tier = (uint8_t)tier;
-        if (kTierCap[tier] < cap) cap = kTierCap[tier];
-        if (pressure_level == 3u && cap > 4u) cap = 4u;
-    }
-    if (pressure_level >= 4u && cap > 1u) cap = 1u;
-    return cap < 1u ? 1u : cap;
-}
-
-struct sheng_gpu_dcvs_decision {
-    unsigned want;
-    unsigned reason;
-    unsigned down;
-    int rested;
-};
-
-static inline unsigned sheng_gpu_level_for_mhz(const uint32_t *mhz_table, unsigned top_level, uint64_t mhz)
-{
-    unsigned l = 1u;
-    while (l < top_level && mhz_table[l] < mhz) ++l;
-    return l;
-}
-
-static inline struct sheng_gpu_dcvs_decision sheng_gpu_dcvs_decide(
-    const uint32_t *mhz_table,
-    unsigned top_level,
-    unsigned cur,
-    unsigned floor,
-    unsigned active_floor,
-    unsigned thermal_cap,
-    unsigned down,
-    unsigned hold,
-    uint64_t sum_busy,
-    uint64_t sum_ns,
-    uint64_t run_ns,
-    uint64_t need,
-    uint64_t peak,
-    uint64_t quiet_ns,
-    int light_active,
-    int span_active,
-    int display_bound,
-    int touch_boost,
-    int wake_boost)
-{
-    struct sheng_gpu_dcvs_decision out = {cur, 0u, down, 0};
-    if (sum_ns && (sum_busy * 100ull > sum_ns * 85ull || run_ns >= 32000000ull || display_bound)) {
-        out.want = top_level;
-        out.reason = 1u;
-    } else {
-        const unsigned need_lvl = sheng_gpu_level_for_mhz(mhz_table, top_level, (need * 115ull) / 100ull);
-        if (need_lvl > cur) {
-            out.want = need_lvl;
-            out.reason = 2u;
-        } else if (light_active || span_active) {
-            const unsigned min_active = light_active ? active_floor : floor;
-            if (cur < min_active) {
-                out.want = min_active;
-                out.reason = 2u;
-            } else if (cur > min_active && peak * 100ull <= (uint64_t)mhz_table[cur - 1u] * 85ull) {
-                out.down = down + 1u;
-                if (out.down >= 4u + hold) {
-                    out.want = cur - 1u;
-                    out.reason = 3u;
-                }
-            } else {
-                out.down = 0u;
-            }
-        } else {
-            if (quiet_ns >= 400000000ull) {
-                out.want = floor;
-                out.reason = 4u;
-                out.rested = 1;
-            }
-        }
-    }
-    if (touch_boost) {
-        out.want = top_level;
-        out.reason = 5u;
-    } else if (wake_boost) {
-        const uint64_t wake_mhz = (uint64_t)mhz_table[cur] * 2ull > 578ull ? (uint64_t)mhz_table[cur] * 2ull : 578ull;
-        const unsigned wake = sheng_gpu_level_for_mhz(mhz_table, top_level, wake_mhz);
-        if (out.want < wake) {
-            out.want = wake;
-            out.reason = 6u;
-        }
-    }
-    if (out.want < floor) {
-        out.want = floor;
-        out.reason = 7u;
-    }
-    if (thermal_cap >= 1u && out.want > thermal_cap) {
-        out.want = thermal_cap;
-        out.reason = 3u;
-    }
-    return out;
-}
-
+/* GPU DCVS thermal policy (MiCode gpuss-0..7 95 C / 5 C hyst + xo-therm pressure_level >= 3)
+ * lives solely in GpuDcvsPolicy.h to avoid diverging duplicate policy tables. */
 #endif

@@ -8,6 +8,7 @@
 #include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
 #include "ThermalProbe.h"
+#include "ThermalPolicy.h"
 
 extern "C" {
 volatile uint32_t native_thermal_info[9];
@@ -18,6 +19,8 @@ volatile uint32_t native_thermal_lmh[3][8];
 volatile int32_t native_thermal_limit[3][8];
 // Latest pmk8550_xo_therm (0x044) reading in millidegrees C (updated by ShengBattery ADC5 Gen3).
 volatile int32_t native_fuxi_xo_mc = THERMAL_NONE;
+// Stateful pmk8550_xo_therm hysteresis tier (0=nominal, 1=78 C/8 C hyst, 2=80 C/10 C hyst) folded into ThermalLevel.
+volatile uint32_t native_fuxi_xo_tier = 0;
 
 uint64_t sheng_cpu_idle_mach(int cpu) __attribute__((weak_import));
 extern volatile uint32_t sheng_system_sleeping __attribute__((weak_import));
@@ -149,6 +152,7 @@ void sampleDomains() {
 IOLock *gBoostLock = nullptr;
 IOLock *gBoostSnapLock = nullptr;
 ShengThermalBoostSnapshot gBoostSnap = {};
+uint8_t gXoTier = 0;
 
 uint32_t readPanelOff() {
     const uint32_t internalOff =
@@ -168,13 +172,15 @@ void publishBoostSnapshot(uint32_t sampleCount) {
     absolutetime_to_nanoseconds(mach_absolute_time(), &doneNs);
     const uint32_t effPeriodMs = gPeriodMs ? thermal_sampler_period_ms(gPeriodMs, 0u, readPanelOff()) : 0u;
     const int32_t xoMc = __atomic_load_n(&native_fuxi_xo_mc, __ATOMIC_ACQUIRE);
-    const int32_t modemMc = native_thermal_now[THERMAL_GROUP_MODEM];
+    const uint32_t xoTier = fuxi_thermal_xo_update(&gXoTier, xoMc);
+    __atomic_store_n(&native_fuxi_xo_tier, xoTier, __ATOMIC_RELEASE);
     uint32_t pressure = &sheng_thermal_pressure_level
         ? __atomic_load_n(&sheng_thermal_pressure_level, __ATOMIC_ACQUIRE) : 0u;
-    // Enforce MiCode fuxi hardware ceilings: pmk8550_xo_therm >= 78/80 C or modem >= 102/105 C.
-    if ((xoMc != THERMAL_NONE && xoMc >= 80000) || (modemMc != THERMAL_NONE && modemMc >= 105000)) {
+    // MiCode kalama-thermal.dtsi xo-therm (78 C/8 C hyst -> APC1 + msm_gpu clamp; 80 C/10 C hyst -> critical).
+    // Note: mdmss-0..3 (102/105 C) is modem-only in MiCode and must NOT throttle CPU/GPU.
+    if (xoTier >= 2u) {
         if (pressure < 4u) pressure = 4u;
-    } else if ((xoMc != THERMAL_NONE && xoMc >= 78000) || (modemMc != THERMAL_NONE && modemMc >= 102000)) {
+    } else if (xoTier >= 1u) {
         if (pressure < 3u) pressure = 3u;
     }
     IOLockLock(gBoostLock);
@@ -273,6 +279,8 @@ extern "C" void sheng_thermal_probe(void) {
     }
     mapWindow(gGicd, kGicd);
     gBoostLock = IOLockAlloc();
+    gXoTier = 0;
+    __atomic_store_n(&native_fuxi_xo_tier, 0u, __ATOMIC_RELEASE);
     if (periodMs) gPeriodMs = periodMs < 10 ? 10 : periodMs;
     native_thermal_info[0] = 1;
     gReady = true;

@@ -52,3 +52,6 @@
 [submodule "drivers/Adreno740"]
 	path = drivers/Adreno740
 	url = https://github.com/UniXNU/Adreno740.git
+[submodule "drivers/ArmCpu"]
+	path = drivers/ArmCpu
+	url = https://github.com/UniXNU/ArmCpu.git
