@@ -1564,7 +1564,14 @@
   "_native_legacy_set_refresh_properties": "0xfffffe000a194f68",
   "_native_legacy_surface_create": "0xfffffe000a3444c8",
   "_native_legacy_surface_allocate": "0xfffffe000a32eec4",
-  "_native_legacy_surface_lookup": "0xfffffe000a344130"
+  "_native_legacy_surface_lookup": "0xfffffe000a344130",
+  "_fuxi_surface_plane_base": "0xfffffe000a332cbc",
+  "_fuxi_surface_plane_offset": "0xfffffe000a332d88",
+  "_fuxi_surface_plane_size": "0xfffffe000a332e54",
+  "_fuxi_surface_plane_width": "0xfffffe000a332f20",
+  "_fuxi_surface_plane_height": "0xfffffe000a332fec",
+  "_fuxi_surface_plane_stride": "0xfffffe000a333250",
+  "_fuxi_surface_plane_element": "0xfffffe000a33331c"
  },
  "checks": [
   [
@@ -1602,6 +1609,34 @@
   [
    "0xfffffe000a344130",
    "5f2403d57f2303d5f657bda9"
+  ],
+  [
+   "0xfffffe000a332cbc",
+   "5f2403d57f2303d5fd7bbfa9"
+  ],
+  [
+   "0xfffffe000a332d88",
+   "5f2403d57f2303d5fd7bbfa9"
+  ],
+  [
+   "0xfffffe000a332e54",
+   "5f2403d57f2303d5fd7bbfa9"
+  ],
+  [
+   "0xfffffe000a332f20",
+   "5f2403d57f2303d5fd7bbfa9"
+  ],
+  [
+   "0xfffffe000a332fec",
+   "5f2403d57f2303d5fd7bbfa9"
+  ],
+  [
+   "0xfffffe000a333250",
+   "5f2403d57f2303d5fd7bbfa9"
+  ],
+  [
+   "0xfffffe000a33331c",
+   "5f2403d57f2303d5fd7bbfa9"
   ],
   [
    "0xfffffe000a187abc",

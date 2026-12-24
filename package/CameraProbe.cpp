@@ -97,6 +97,16 @@ void publishIspPresenceNode(const QcomCameraInfo &info)
                 d->release();
             }
         }
+        if (OSData *d = OSData::withBytes(&one, sizeof(one))) {
+            isp->setProperty("face-detection-support", d);
+            d->release();
+        }
+        if (info.rear_probed != 0u || info.tele_probed != 0u) {
+            if (OSData *d = OSData::withBytes(&one, sizeof(one))) {
+                isp->setProperty("has-sphere", d);
+                d->release();
+            }
+        }
         isp->release();
     }
     armIo->release();
