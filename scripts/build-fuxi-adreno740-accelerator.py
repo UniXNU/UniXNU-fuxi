@@ -51,6 +51,26 @@ if plan['operational_overrides'] or plan['instance_bytes'] != 136 or plan['virtu
 record = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
 source = ROOT / 'drivers/Adreno740/NativeAdrenoAccelerator.cpp'
 obj = OUT / 'NativeAdrenoAccelerator.o'
+
+# NativeAdrenoAccelerator.cpp includes "../AdrenoMetal/OriginalAcceleratorABI.h".
+# When drivers/Adreno740 is overridden by a device submodule, expose UniXNU's
+# drivers/AdrenoMetal through an include anchor under OUT so the relative include resolves.
+inc_extra = []
+for cand in (
+    source.resolve().parent.parent / 'AdrenoMetal',
+    (ROOT / 'components.toml').resolve().parent / 'drivers/AdrenoMetal',
+    ROOT / 'drivers/AdrenoMetal',
+):
+    if (cand / 'OriginalAcceleratorABI.h').is_file():
+        anchor = OUT / 'include-anchor'
+        anchor.mkdir(parents=True, exist_ok=True)
+        metal_link = OUT / 'AdrenoMetal'
+        if metal_link.is_symlink() or metal_link.exists():
+            metal_link.unlink()
+        metal_link.symlink_to(cand.resolve())
+        inc_extra += ['-I', str(anchor)]
+        break
+
 cmd, i, args = [], 0, record['arguments']
 while i < len(args):
     v = args[i]
@@ -70,6 +90,7 @@ cmd += [
     '-Oz', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
     '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-Wno-overloaded-virtual',
     '-I', str(ROOT / '.cache/xnu-work/osfmk'),
+    *inc_extra,
 ]
 subprocess.run(cmd, cwd=record['directory'], check=True)
 
