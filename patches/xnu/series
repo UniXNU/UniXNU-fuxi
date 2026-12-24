@@ -34,3 +34,4 @@ host-vm-stats-count-ratelimit.patch
 fuxi-rootvnode-union-refcount.patch
 fuxi-swapin-io-priority.patch
 fuxi-jetpack-cache-sandbox.patch
+fuxi-kqueue-wl-discover-only.patch
