@@ -33,6 +33,7 @@ extern "C" {
 #include "QcomFuxiAudioRt.h"
 #include "QcomPmicHapticsActuator.h"
 #include "QcomSdx70Baseband.h"
+#include "FuxiAudioCapture.h"
 }
 #include "AppsSmmuLock.h"
 
@@ -170,13 +171,15 @@ struct Audio {
     bool wantOutput, dmaLatched, fadeInPending, fadeOutPending;
     uint32_t activeRoute;
     uint32_t outActiveEpoch;
+    uint32_t inActiveEpoch;
     uint32_t pacedStreak;
-    uint64_t outAnchorHost, lastWriteDoneHost, pacedMinTicks;
+    uint64_t outAnchorHost, inAnchorHost, lastWriteDoneHost, pacedMinTicks;
     uint64_t next, done, first, readPos;
     uint64_t stopAsked;
     uint32_t inFlight;
     uint64_t capNext, capDone, capPos;
     uint32_t capInFlight;
+    FuxiCapStream capStream;
 };
 Audio *gAudioPtr;
 #define gAudio (*gAudioPtr)
@@ -738,23 +741,51 @@ void stopOutput() {
     native_audio_stats[14] = native_audio_stats[14] + (1 << 16);
 }
 
+uint32_t nextToken() {
+    if (++gAudio.token == 0u) gAudio.token = 1u;
+    return gAudio.token;
+}
+
+void resetInputSync() {
+    gAudio.inActiveEpoch = gAudio.ioa2 ? __atomic_load_n(&gAudio.ioa2->input_epoch, __ATOMIC_ACQUIRE) : 0u;
+    const uint64_t anchor = gAudio.ioa2 ? __atomic_load_n(&gAudio.ioa2->mic_anchor_host, __ATOMIC_ACQUIRE) : 0ULL;
+    const uint64_t now = mach_absolute_time();
+    gAudio.inAnchorHost = anchor ? anchor : now;
+    if (gAudio.ioa2 && gAudio.ioa2->mic_ring) {
+        memset(gAudio.ioa2->mic_ring, 0, NATIVE_IOA2_RING_FRAMES * sizeof(int16_t));
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+    }
+    gAudio.capPos = framesSinceAnchor(gAudio.inAnchorHost, now);
+}
+
 bool askCapture(uint64_t n) {
+    (void)n;
     uint8_t b[GPR_MAX_PACKET];
-    const uint32_t slot = (uint32_t)(n % kCapSlots);
-    if (!sendPkt(b, ar_read(b, sizeof b, kPort, (uint32_t)n, gAudio.dspAddr + kCapOffset + slot * kCapBytes, gAudio.handle, kCapBytes)))
+    const uint32_t tok = nextToken();
+    uint32_t slot = 0;
+    if (!fuxi_cap_reserve(&gAudio.capStream, tok, &slot)) return false;
+    if (!sendPkt(b, ar_read(b, sizeof b, kPort, tok, gAudio.dspAddr + kCapOffset + slot * kCapBytes, gAudio.handle, kCapBytes))) {
+        fuxi_cap_cancel(&gAudio.capStream, slot);
+        gAudio.capInFlight = gAudio.capStream.pending;
         return false;
-    gAudio.capInFlight++;
+    }
+    gAudio.capInFlight = gAudio.capStream.pending;
     return true;
 }
 
 void startInput() {
     if (gAudio.capturing || !gAudio.micReady) return;
-    uint8_t b[GPR_MAX_PACKET];
-    for (uint32_t sg : kMicUp) command(ar_graph_command(b, sizeof b, kPort, ++gAudio.token, AR_OP_GRAPH_PREPARE, sg), b, AR_OP_GRAPH_PREPARE);
-    for (uint32_t sg : kMicUp)
-        if (!command(ar_graph_command(b, sizeof b, kPort, ++gAudio.token, AR_OP_GRAPH_START, sg), b, AR_OP_GRAPH_START)) return;
-    gAudio.capNext = gAudio.capDone = gAudio.capPos = 0;
+    fuxi_cap_retire(&gAudio.capStream);
     gAudio.capInFlight = 0;
+    uint8_t b[GPR_MAX_PACKET];
+    for (uint32_t sg : kMicUp) command(ar_graph_command(b, sizeof b, kPort, nextToken(), AR_OP_GRAPH_PREPARE, sg), b, AR_OP_GRAPH_PREPARE);
+    for (uint32_t sg : kMicUp)
+        if (!command(ar_graph_command(b, sizeof b, kPort, nextToken(), AR_OP_GRAPH_START, sg), b, AR_OP_GRAPH_START)) return;
+    if (!fuxi_cap_begin(&gAudio.capStream, gAudio.dspAddr + kCapOffset, kCapBytes, kCapSlots, gAudio.handle, AR_IID_CAP_SHMEM))
+        return;
+    gAudio.capNext = gAudio.capDone = 0;
+    gAudio.capInFlight = 0;
+    resetInputSync();
     gAudio.capturing = true;
     __atomic_store_n(&sheng_audio_mic_active, 1u, __ATOMIC_RELEASE);
     while (gAudio.capInFlight < kInFlight && askCapture(gAudio.capNext)) gAudio.capNext++;
@@ -764,24 +795,45 @@ void startInput() {
 void stopInput() {
     if (!gAudio.capturing) return;
     gAudio.capturing = false;
+    fuxi_cap_retire(&gAudio.capStream);
+    gAudio.capInFlight = 0;
     if (!gAudio.rt.mic_hw_enabled) __atomic_store_n(&sheng_audio_mic_active, 0u, __ATOMIC_RELEASE);
     uint8_t b[GPR_MAX_PACKET];
-    for (uint32_t sg : kMicDown) command(ar_graph_command(b, sizeof b, kPort, ++gAudio.token, AR_OP_GRAPH_STOP, sg), b, AR_OP_GRAPH_STOP);
+    for (uint32_t sg : kMicDown) command(ar_graph_command(b, sizeof b, kPort, nextToken(), AR_OP_GRAPH_STOP, sg), b, AR_OP_GRAPH_STOP);
     native_audio_stats[14] = native_audio_stats[14] + (1 << 24);
 }
 
 void captured(const ArAnswer &a, uint64_t rxHost) {
-    if (gAudio.capInFlight) gAudio.capInFlight--;
-    const uint32_t slot = (uint32_t)((a.address - (gAudio.dspAddr + kCapOffset)) / kCapBytes) % kCapSlots;
-    const uint32_t offset = a.offset < kCapBytes ? (a.offset & ~1u) : 0;
-    const uint32_t bytes = a.data_bytes < kCapBytes - offset ? a.data_bytes : (kCapBytes - offset);
+    uint32_t slot = 0;
+    const int res = fuxi_cap_complete(&gAudio.capStream, &a, &slot);
+    if (res == 0) return;
+    gAudio.capInFlight = gAudio.capStream.pending;
+    if (res < 0) {
+        native_audio_stats[1] = (int32_t)a.status;
+        if (gAudio.capturing) while (gAudio.capInFlight < kInFlight && askCapture(gAudio.capNext)) gAudio.capNext++;
+        return;
+    }
+    const uint32_t offset = a.offset;
+    const uint32_t bytes = a.data_bytes;
     const volatile int16_t *src = reinterpret_cast<const volatile int16_t *>(gAudio.bufferVa + kCapOffset + slot * kCapBytes + offset);
     const uint32_t count = bytes / 2u;
     const uint32_t take = count < kPeriodFrames ? count : kPeriodFrames;
+    int16_t samples[kPeriodFrames];
+    for (uint32_t i = 0; i < take; ++i) samples[i] = src[i];
+    native_mic_capture[4] = (int32_t)bytes;
+    native_mic_capture[5] = fuxi_cap_peak_i16(samples, take);
     if (gAudio.ioa2 && gAudio.ioa2->mic_ring && take) {
-        const uint64_t t = gAudio.capPos;
+        if (__atomic_load_n(&gAudio.ioa2->input_epoch, __ATOMIC_ACQUIRE) != gAudio.inActiveEpoch) {
+            resetInputSync();
+        }
+        const uint64_t elapsed = framesSinceAnchor(gAudio.inAnchorHost, rxHost);
+        int didResync = 0;
+        const uint64_t t = fuxi_cap_resync(gAudio.ioa2->mic_ring, NATIVE_IOA2_RING_FRAMES,
+                                           gAudio.capPos, elapsed, take, FUXI_CAP_DRIFT_MAX_FRAMES, &didResync);
+        (void)didResync;
         for (uint32_t i = 0; i < take; ++i)
-            gAudio.ioa2->mic_ring[(t + i) % NATIVE_IOA2_RING_FRAMES] = src[i];
+            gAudio.ioa2->mic_ring[(t + i) % NATIVE_IOA2_RING_FRAMES] = samples[i];
+        __atomic_thread_fence(__ATOMIC_RELEASE);
         gAudio.capPos = t + take;
         native_ioa2_on_input_dma(gAudio.capPos, rxHost);
     }
@@ -1140,6 +1192,8 @@ bool publishPureKernelAudio() {
     }
     cfg.out_safety_frames = 192u;
     cfg.out_latency_frames = kReadLagFrames + kInFlight * kPeriodFrames;
+    cfg.in_latency_frames = FUXI_CAP_IN_LATENCY_FRAMES;   // 960 frames (20 ms)
+    cfg.in_safety_frames = FUXI_CAP_IN_SAFETY_FRAMES;     // 1920 frames (40 ms) -> 60 ms total
     cfg.initial_route = NATIVE_IOA2_ROUTE_SPEAKER;
     cfg.endpoint_mask = NATIVE_IOA2_EP_SPEAKER | NATIVE_IOA2_EP_RECEIVER |
                         (gAudio.micReady ? NATIVE_IOA2_EP_MIC : 0u);
@@ -1162,9 +1216,10 @@ bool publishPureKernelAudio() {
         return false;
     }
     gAudio.ioa2 = native_ioa2_audio_state();
-    IOLog("[fuxi-audio] published IOA2 tbHz=%llu slew=%u safety=%u lag=%u\n",
+    IOLog("[fuxi-audio] published IOA2 tbHz=%llu slew=%u safety=%u lag=%u in_lat=%u in_safe=%u\n",
           (unsigned long long)tbHz, (unsigned)cfg.enable_zts_slew,
-          (unsigned)cfg.out_safety_frames, (unsigned)kReadLagFrames);
+          (unsigned)cfg.out_safety_frames, (unsigned)kReadLagFrames,
+          (unsigned)cfg.in_latency_frames, (unsigned)cfg.in_safety_frames);
     return gAudio.ioa2 != nullptr;
 }
 
@@ -1212,8 +1267,16 @@ void serve() {
             } else if (gAudio.running) {
                 pumpOutput(false);
             }
-            if (plan.want_pcm_input && !gAudio.capturing) startInput();
-            if (!plan.want_pcm_input && gAudio.capturing) stopInput();
+            if (plan.want_pcm_input) {
+                if (!gAudio.capturing) {
+                    startInput();
+                } else if (gAudio.ioa2 &&
+                           __atomic_load_n(&gAudio.ioa2->input_epoch, __ATOMIC_ACQUIRE) != gAudio.inActiveEpoch) {
+                    resetInputSync();
+                }
+            } else if (gAudio.capturing) {
+                stopInput();
+            }
             native_ioa2_audio_tick();
         }
         ArAnswer a;
