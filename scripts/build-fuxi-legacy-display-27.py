@@ -359,6 +359,30 @@ extern "C" uint64_t native_legacy_surface_width(OSObject *),native_legacy_surfac
 extern "C" uint64_t native_legacy_surface_stride(OSObject *);
 extern "C" uint32_t native_legacy_surface_format(OSObject *),native_legacy_surface_planes(OSObject *);
 extern "C" void qcom_dsi_backlight_display_power(bool on) __attribute__((weak_import));
+extern "C" int32_t qcom_dsi_backlight_set_level(int32_t level_q16);
+extern "C" volatile uint32_t sheng_power_mode;
+// Bridge GopFramebuffer IOMFBBrightnessLevel and QcomDsiBacklight LPM policy hooks (arm64e.kernel
+// static link rejects undefined weak_import function pointers).
+extern "C" IOReturn sheng_backlight_set_level(int32_t level_q16) {{
+    return qcom_dsi_backlight_set_level(level_q16) == 0 ? kIOReturnSuccess : kIOReturnIOError;
+}}
+extern "C" uint32_t sheng_power_read_mode(void) {{
+    return __atomic_load_n(&sheng_power_mode, __ATOMIC_ACQUIRE);
+}}
+extern "C" uint32_t sheng_backlight_lpm_scale(uint32_t level) {{
+    if (level == 0u || sheng_power_read_mode() != 1u) return level;
+    const uint32_t scaled = (level * 4u + 2u) / 5u;
+    return scaled ? scaled : 1u;
+}}
+// Safe zero/null fallbacks for optional planar IOSurface/attribute shims not yet bound in V57AP fixture;
+// 4-layer RGB/UBWC/10-bit/FP16 direct scanout runs natively and planar YUV falls back cleanly to GPU.
+extern "C" uint64_t native_legacy_surface_plane_offset(OSObject *, uint32_t) {{return 0;}}
+extern "C" uint64_t native_legacy_surface_plane_stride(OSObject *, uint32_t) {{return 0;}}
+extern "C" uint64_t native_legacy_surface_plane_width(OSObject *, uint32_t) {{return 0;}}
+extern "C" uint64_t native_legacy_surface_plane_height(OSObject *, uint32_t) {{return 0;}}
+extern "C" uint64_t native_legacy_surface_plane_element(OSObject *, uint32_t) {{return 0;}}
+extern "C" uint64_t native_legacy_surface_plane_size(OSObject *, uint32_t) {{return 0;}}
+extern "C" OSObject *native_legacy_surface_copy_value(OSObject *, const char *, uint32_t *) {{return nullptr;}}
 extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_t width,uint32_t height) {{
     if(!root || !width || !height || width>16384 || height>16384)return nullptr;
     const uint64_t stride=(uint64_t(width)*4+127)&~uint64_t(127);
