@@ -150,6 +150,7 @@ jobs:
             "$CACHE_ROOT/uefi-build" \
             "$CACHE_ROOT/ath12k-deps" \
             "$CACHE_ROOT/iris-deps" \
+            "$CACHE_ROOT/dropbear" \
             device/.cache \
             UniXNU/.cache
           if [ -d "$CACHE_ROOT/out/ipsw" ] && [ ! -L "$CACHE_ROOT/out/ipsw" ]; then
@@ -157,10 +158,11 @@ jobs:
             rm -rf "$CACHE_ROOT/out/ipsw"
           fi
           ln -sfn "$CACHE_ROOT/ipsw" "$CACHE_ROOT/out/ipsw"
-          rm -rf UniXNU/out device/.cache/firmware UniXNU/.cache/apple-auth-deps NativeMetal/target uefi-fuxi/Build \
+          rm -rf UniXNU/out device/.cache/firmware device/.cache/dropbear UniXNU/.cache/apple-auth-deps NativeMetal/target uefi-fuxi/Build \
             device/drivers/Ath12kWifi/deps device/drivers/QcomIris/deps
           ln -s "$CACHE_ROOT/out" UniXNU/out
           ln -s "$CACHE_ROOT/firmware" device/.cache/firmware
+          ln -s "$CACHE_ROOT/dropbear" device/.cache/dropbear
           ln -s "$CACHE_ROOT/apple-auth-deps" UniXNU/.cache/apple-auth-deps
           ln -s "$CACHE_ROOT/nativemetal-target" NativeMetal/target
           ln -s "$CACHE_ROOT/uefi-build" uefi-fuxi/Build

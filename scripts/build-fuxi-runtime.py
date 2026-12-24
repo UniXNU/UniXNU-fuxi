@@ -8,6 +8,7 @@ Invoked by unixnu.runtime with --request <request.json>:
   - NativeAdrenoMetal.bundle from UniXNU/NativeMetal (--target ios27 --pagesize 16384, opt-in --ios-air-cache)
   - AppleAuthStore (libunixnu_apple_auth_store.dylib + unixnu-anisetted + optional unixnu-sapd)
   - QcomCellularAgent (fuxi-cellular LaunchDaemon for SDX70 CommCenter pdp_ip0 networking)
+  - Debug SSH (Dropbear SSH server + fuxi-sh diagnostic/live-log shell)
   - Ath12kWifi userspace (unixnu-wpa_supplicant + fuxi-logdump + WCN7850 firmware)
   - QcaBluetooth userspace (BlueTool + bluetoothd + QcaBTType0.dylib + WCN7850 BT firmware)
   - QcomIris VPU firmware (vpu30_4v.mbn) + Titan 780 ICP firmware (CAMERA_ICP.mbn) + QcomQshSensors pack (sensors/pack.bin)
@@ -426,6 +427,21 @@ def build_cellular_agent(device, work, pagesize, request=None):
     }
 
 
+def build_debug_ssh(device, work, pagesize):
+    stage = work / 'debug-ssh'
+    script('build-debug-ssh.py', stage, 'ios27',
+           '--cache-dir', device / '.cache/dropbear',
+           '--pagesize', str(pagesize))
+    report = json.loads((stage / 'report.json').read_text())
+    etc_dir = stage / 'etc/dropbear'
+    return {
+        'bin_dir': stage / 'bin',
+        'daemons_dir': stage / 'daemons',
+        'etc_dir': etc_dir if etc_dir.is_dir() else None,
+        'report': report,
+    }
+
+
 _CACHE_SKIP_DIRS = {'.git', 'deps', 'out', 'target', '__pycache__', 'build', '.cache'}
 
 
@@ -484,6 +500,11 @@ def _runtime_fingerprint(request: dict, device: Path, tree: Path, pagesize: int,
         'gpu_addon_enabled': request.get('gpu_addon_enabled', True),
         'apple_auth_compat': request.get('apple_auth_compat', True),
         'cellular': request.get('cellular', True),
+        'debug_ssh': request.get('debug_ssh', True),
+        'ssh_pubkey_sha256': (
+            hashlib.sha256(os.environ.get('UNIXNU_SSH_PUBKEY', '').strip().encode()).hexdigest()
+            if os.environ.get('UNIXNU_SSH_PUBKEY', '').strip() else ''
+        ),
         'bluetooth_tool': request.get('bluetooth_tool'),
         'bluetooth_target': request.get('bluetooth_target'),
         'bluetooth_component': request.get('bluetooth_component'),
@@ -509,12 +530,14 @@ def _runtime_fingerprint(request: dict, device: Path, tree: Path, pagesize: int,
     device_entries = [
         device / 'board.toml',
         device / 'scripts/build-fuxi-runtime.py',
+        device / 'scripts/build-debug-ssh.py',
         device / 'scripts/build-wifi-userspace.py',
         device / 'scripts/build-bluetooth-userspace.py',
         device / 'scripts/build-appsync.py',
         device / 'scripts/stage-video-firmware.py',
         device / 'scripts/stage-camera-firmware.py',
         device / 'package/fuxi-logdump.m',
+        device / 'package/fuxi-sh.m',
         device / 'drivers/AppleAuthStore',
         device / 'drivers/QcomSdx70Baseband/userspace',
         device / 'drivers/QcomSdx70Baseband/commcenter',
@@ -705,6 +728,19 @@ def main():
                 'bbfw_staged': cell_res.get('bbfw_staged'),
                 'manifest_source': cell_res['manifest_source'],
             }
+
+        # 4b. Debug SSH server (Dropbear) + fuxi-sh diagnostic/live-log shell.
+        if request.get('debug_ssh', True) and addon is not None:
+            ssh_res = build_debug_ssh(device, work, pagesize)
+            candidate = work / 'debug-ssh-addon.bin'
+            ssh_dirs = ['bin', ssh_res['bin_dir']]
+            if ssh_res['etc_dir'] is not None:
+                ssh_dirs += ['etc/dropbear', ssh_res['etc_dir']]
+            script('addon-add-dir.py', addon, candidate, *ssh_dirs)
+            addon = out / 'gpuaddon.bin'
+            candidate.replace(addon)
+            owner_daemon_dirs.append(ssh_res['daemons_dir'])
+            summary['debug_ssh'] = ssh_res['report']
 
         # 5. Wi-Fi userspace + merged 16 KiB-signed OS xpc/launchd.plist containing ALL owner daemons.
         if request.get('wifi_tool') and addon is not None:

@@ -268,7 +268,17 @@ def check_host_tests():
             run_cmd(['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined',
                      '-Wall', '-Wextra', '-Werror', *flags, *srcs, '-o', exe])
             run_cmd([exe])
-    print(f'  OK: all {len(c_tests) + len(cpp_tests)} package/tests/ ASan+UBSan suites passed')
+        sh_src = pkg / 'fuxi-sh.m'
+        if sh_src.is_file() and sys.platform == 'darwin':
+            sh_exe = tmp / 'fuxi-sh'
+            run_cmd(['clang', '-O2', '-fobjc-arc', '-Wall', '-Wextra',
+                     '-Wno-deprecated-declarations',
+                     '-framework', 'Foundation', '-framework', 'CoreFoundation', '-framework', 'IOKit',
+                     sh_src, '-o', sh_exe])
+            out = run_cmd([sh_exe, '-c', 'uname -s && pwd && echo FUXI_SH_OK'])
+            if 'FUXI_SH_OK' not in out:
+                raise CheckFailure(f'fuxi-sh host smoke test failed: {out!r}')
+    print(f'  OK: all {len(c_tests) + len(cpp_tests)} package/tests/ ASan+UBSan suites + fuxi-sh smoke passed')
 
 
 def check_hygiene():
