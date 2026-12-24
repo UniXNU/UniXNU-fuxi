@@ -9,6 +9,7 @@
 
 enum {
     SHENG_GPU_TOP = 8u,
+    SHENG_GPU_SPAN_MAX = 8u,
     SHENG_GPU_THERMAL_GROUP_GPU = 4u,
     SHENG_GPU_THERMAL_NONE = (-2147483647 - 1),
     SHENG_GPU_PM_AUTO = 0u,
@@ -18,6 +19,10 @@ enum {
     SHENG_GPU_DISPLAY_WAKE_DESKTOP = 1u,
     SHENG_GPU_DISPLAY_WAKE_ALWAYS = 2u
 };
+
+/* Upstream Linux drivers/gpu/drm/msm/msm_gpu_devfreq.c (.polling_ms = 50):
+ * a single sample >= 50 ms already covers a full devfreq evaluation window. */
+#define SHENG_GPU_POLL_WINDOW_NS 50000000ull
 
 #ifdef __APPLE__
 #define SHENG_GPU_RO_CONST __attribute__((section("__DATA_CONST,__const")))
@@ -122,6 +127,105 @@ static inline void sheng_gpu_dcvs_set_display_wake_mode(ShengGpuDcvsConfig *cfg,
     if (mode > SHENG_GPU_DISPLAY_WAKE_ALWAYS) mode = SHENG_GPU_DISPLAY_WAKE_ALWAYS;
     cfg->display_wake_mode = mode;
     cfg->display_wake = (mode != SHENG_GPU_DISPLAY_WAKE_OFF);
+}
+
+/* Default gpu-dcvs-display-wake mode:
+ * - macOS (XNU_TARGET_OS_OSX): DESKTOP (1) suppresses display_wake during non-WindowServer 3D apps.
+ * - iOS (!XNU_TARGET_OS_OSX): ALWAYS (2) because SpringBoard, MobileSafari, and WebKit.GPU submit
+ *   Metal directly (isRenderServer() only excludes backboardd), so DESKTOP mode would suppress
+ *   display_wake during interactive UI/browser frames. */
+static inline unsigned sheng_gpu_dcvs_default_display_wake_mode(bool is_osx)
+{
+    return is_osx ? SHENG_GPU_DISPLAY_WAKE_DESKTOP : SHENG_GPU_DISPLAY_WAKE_ALWAYS;
+}
+
+typedef struct {
+    uint64_t busy[SHENG_GPU_SPAN_MAX];
+    uint64_t ns[SHENG_GPU_SPAN_MAX];
+    uint64_t work[SHENG_GPU_SPAN_MAX];
+    unsigned span;
+    unsigned at;
+    unsigned active_mask;
+} ShengGpuDcvsSpan;
+
+typedef struct {
+    uint64_t sum_busy;
+    uint64_t sum_ns;
+    uint64_t sum_work;
+    uint64_t need_mhz;
+    uint32_t busy_pm;
+    unsigned span_active;
+} ShengGpuDcvsSpanSample;
+
+static inline void sheng_gpu_dcvs_span_reset(ShengGpuDcvsSpan *s)
+{
+    if (!s) return;
+    for (unsigned i = 0u; i < SHENG_GPU_SPAN_MAX; ++i) {
+        s->busy[i] = 0ull;
+        s->ns[i] = 0ull;
+        s->work[i] = 0ull;
+    }
+    s->at = 0u;
+    s->active_mask = 0u;
+}
+
+static inline void sheng_gpu_dcvs_span_init(ShengGpuDcvsSpan *s, unsigned span)
+{
+    if (!s) return;
+    if (span < 1u) span = 1u;
+    if (span > SHENG_GPU_SPAN_MAX) span = SHENG_GPU_SPAN_MAX;
+    s->span = span;
+    sheng_gpu_dcvs_span_reset(s);
+}
+
+/* Record one GPU busy sample into the rolling span window (msm_gpu_devfreq .polling_ms = 50 parity).
+ * When a single sample already spans >= 50 ms (e.g. 100 ms idle-floor poll), clear prior stale slots
+ * and active_mask before recording so a burst is judged directly against the 50% busy formula
+ * (need = sum_work * 2 / sum_ns) instead of being diluted 3x-7x across prior 100 ms idle sleeps.
+ * Likewise, clear any prior >= 50 ms slow-poll slot when resuming fast (< 50 ms) polling. */
+static inline ShengGpuDcvsSpanSample sheng_gpu_dcvs_span_record(
+    ShengGpuDcvsSpan *s,
+    uint64_t busy_ns,
+    uint64_t ns,
+    uint32_t cur_mhz,
+    bool active)
+{
+    ShengGpuDcvsSpanSample out = {0ull, 0ull, 0ull, 0ull, 0u, 0u};
+    if (!s || !ns) return out;
+    unsigned span = s->span;
+    if (span < 1u) span = 1u;
+    if (span > SHENG_GPU_SPAN_MAX) span = SHENG_GPU_SPAN_MAX;
+    s->span = span;
+    if (busy_ns > ns) busy_ns = ns;
+
+    bool clear_prior = (ns >= SHENG_GPU_POLL_WINDOW_NS);
+    if (!clear_prior) {
+        for (unsigned i = 0u; i < span; ++i) {
+            if (s->ns[i] >= SHENG_GPU_POLL_WINDOW_NS) {
+                clear_prior = true;
+                break;
+            }
+        }
+    }
+    if (clear_prior) sheng_gpu_dcvs_span_reset(s);
+
+    s->busy[s->at] = busy_ns;
+    s->ns[s->at] = ns;
+    s->work[s->at] = busy_ns * (uint64_t)cur_mhz;
+    s->at = (s->at + 1u) % span;
+    s->active_mask = ((s->active_mask << 1) | (active ? 1u : 0u)) & ((1u << span) - 1u);
+
+    for (unsigned i = 0u; i < span; ++i) {
+        out.sum_busy += s->busy[i];
+        out.sum_ns += s->ns[i];
+        out.sum_work += s->work[i];
+    }
+    out.span_active = s->active_mask;
+    if (out.sum_ns) {
+        out.busy_pm = (uint32_t)(out.sum_busy * 1000ull / out.sum_ns);
+        out.need_mhz = (out.sum_work * 2ull) / out.sum_ns;
+    }
+    return out;
 }
 
 static inline void sheng_gpu_dcvs_set_cpuss_thermal_cap(ShengGpuDcvsConfig *cfg, bool enabled)

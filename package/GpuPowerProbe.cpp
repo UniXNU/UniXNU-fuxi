@@ -2600,7 +2600,7 @@ void gpuStart() {
 // native_gpu_dcvs_windows[4] is the measured length of the longest job, which decides whether the span rule applies to a load.
 constexpr uint32_t kGpuMHz[9] = {0, 220, 295, 348, 401, 475, 550, 615, 680};
 constexpr unsigned kGpuTop = 8;
-constexpr unsigned kGpuSpanMax = 8;   // `gpu-dcvs-span` at most
+constexpr unsigned kGpuSpanMax = SHENG_GPU_SPAN_MAX;   // `gpu-dcvs-span` at most
 constexpr unsigned kGpuKeep = 16;     // windows whose busiest span decides a step down
 extern "C" {
 // [0] 1 running, [1] level now, [2] changes, [3] failed votes, [4] busy % over the last 10 s, [5..12] % of those 10 s at levels 1..8,
@@ -2781,7 +2781,13 @@ void gpuPerfTick(uint64_t busyTicks) {
 }
 void gpuDcvsThread(void *, wait_result_t) {
     ShengGmuIo &io = gColdDevice.io;
-    const unsigned displayWakeMode = bootArg("gpu-dcvs-display-wake", SHENG_GPU_DISPLAY_WAKE_DESKTOP);
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+    constexpr bool kIsOsx = true;
+#else
+    constexpr bool kIsOsx = false;
+#endif
+    const unsigned displayWakeMode = bootArg(
+        "gpu-dcvs-display-wake", sheng_gpu_dcvs_default_display_wake_mode(kIsOsx));
     ShengGpuDcvsConfig baseCfg = sheng_gpu_dcvs_make_config(
         bootArg("gpu-dcvs-min", 1),
         bootArg("gpu-dcvs-active-min", 1),
@@ -2812,8 +2818,10 @@ void gpuDcvsThread(void *, wait_result_t) {
     const unsigned keep = span > 1 ? kGpuKeep : 1;
     native_gpu_dcvs_windows[7] = span;
     // The last `span` windows (busy time, length, busy time x MHz), one bit per window that had work, and the last `keep` span needs.
-    uint64_t spanBusy[kGpuSpanMax] = {}, spanNs[kGpuSpanMax] = {}, spanWork[kGpuSpanMax] = {}, kept[kGpuKeep] = {};
-    unsigned spanAt = 0, keptAt = 0, spanActive = 0;
+    ShengGpuDcvsSpan dcvsSpan = {};
+    sheng_gpu_dcvs_span_init(&dcvsSpan, span);
+    uint64_t kept[kGpuKeep] = {};
+    unsigned keptAt = 0;
     uint32_t seen = 0, seenBusy = 0, seenFaint = 0, seenRing = 0, longestUs = 0, longestMHz = 0;
     uint64_t boostAbs = 0, touchEnd = 0, wakeEnd = 0, wakeAbs = 0;
     nanoseconds_to_absolutetime((uint64_t)bootArg("gpu-dcvs-boost-ms", 0) * 1000000, &boostAbs);
@@ -2859,6 +2867,7 @@ void gpuDcvsThread(void *, wait_result_t) {
             cur = native_gpu_perf_vote[0] ? native_gpu_perf_vote[0] : 1u;
             native_gpu_dcvs[1] = cur;
             dcvsState.down = 0;
+            sheng_gpu_dcvs_span_reset(&dcvsSpan);
             lastBusy = gpuBusyTicks();
             lastT = mach_absolute_time();
             idleSince = lastT;
@@ -2903,14 +2912,14 @@ void gpuDcvsThread(void *, wait_result_t) {
         } else if (active) {
             ++seenRing;
         }
-        spanBusy[spanAt] = busyNs; spanNs[spanAt] = ns; spanWork[spanAt] = busyNs * kGpuMHz[cur];
-        spanAt = (spanAt + 1) % span;
-        spanActive = (spanActive << 1 | (active ? 1u : 0u)) & ((1u << span) - 1);
-        uint64_t sumBusy = 0, sumNs = 0, sumWork = 0;
-        for (unsigned i = 0; i < span; ++i) {sumBusy += spanBusy[i]; sumNs += spanNs[i]; sumWork += spanWork[i];}
-        __atomic_store_n(&sheng_gpu_busy_pm, sumNs ? (uint32_t)(sumBusy * 1000ull / sumNs) : 0u, __ATOMIC_RELAXED);
+        const ShengGpuDcvsSpanSample spanSample =
+            sheng_gpu_dcvs_span_record(&dcvsSpan, busyNs, ns, kGpuMHz[cur], active);
+        const uint64_t sumBusy = spanSample.sum_busy;
+        const uint64_t sumNs = spanSample.sum_ns;
+        const unsigned spanActive = spanSample.span_active;
+        __atomic_store_n(&sheng_gpu_busy_pm, spanSample.busy_pm, __ATOMIC_RELAXED);
         // The MHz that would have kept the span 50 % busy, and the highest such value of the last `keep` windows.
-        const uint64_t need = sumWork * 2 / sumNs;
+        const uint64_t need = spanSample.need_mhz;
         kept[keptAt] = need;
         keptAt = (keptAt + 1) % keep;
         uint64_t peak = 0;
