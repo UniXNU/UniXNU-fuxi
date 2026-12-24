@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/sysctl.h>
@@ -168,6 +169,27 @@ static double now(void)
     return (double)t.tv_sec + t.tv_nsec / 1e9;
 }
 
+static void fxlog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void fxlog(const char *fmt, ...)
+{
+    char buf[768];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n <= 0) return;
+    size_t len = (size_t)n;
+    if (len >= sizeof(buf)) len = sizeof(buf) - 1;
+    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) buf[--len] = '\0';
+    if (len == 0) return;
+    /* Route through kernel printf (msgbuf + UART) so FXUFSLOG captures FXLOG lines;
+     * fall back to /dev/console stdout if the sysctl is unavailable. */
+    if (sysctlbyname("hw.unixnu_console_log", NULL, NULL, buf, len) != 0) {
+        fputs(buf, stdout);
+        fputc('\n', stdout);
+    }
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -188,8 +210,8 @@ int main(void)
         void *(*forPid)(pid_t, uint32_t, fx_stream_block) = ls ? (void *(*)(pid_t, uint32_t, fx_stream_block))dlsym(ls, "os_activity_stream_for_pid") : NULL;
         void (*resume)(void *) = ls ? (void (*)(void *))dlsym(ls, "os_activity_stream_resume") : NULL;
         char *(*formatted)(void *) = ls ? (char *(*)(void *))dlsym(ls, "os_log_copy_formatted_message") : NULL;
-        printf("FXLOG start: LoggingSupport %d stream %d resume %d format %d processes %u (default/error/fault only)\n",
-               ls != NULL, forPid != NULL, resume != NULL, formatted != NULL, gProcessCount);
+        fxlog("FXLOG start: LoggingSupport %d stream %d resume %d format %d processes %u (default/error/fault only)",
+              ls != NULL, forPid != NULL, resume != NULL, formatted != NULL, gProcessCount);
         if (!forPid || !resume || !formatted) {sleep(3600); return 1;}
         static double windowStart;
         static unsigned windowLines, dropped, seen, kept, printed;
@@ -226,28 +248,28 @@ int main(void)
                 const double t = now();
                 const double at = t - started;
                 if (t - windowStart >= 1.0) {
-                    if (dropped) printf("FXLOG %9.3f (%u critical lines throttled)\n", at, dropped);
+                    if (dropped) fxlog("FXLOG %9.3f (%u critical lines throttled)", at, dropped);
                     windowStart = t; windowLines = 0; dropped = 0;
                 }
                 if (windowLines < 60u) {
                     ++windowLines;
                     ++printed;
                     if (strstr(text, "AWRemoteClient") || strstr(text, "FuxiAutoLock")) {
-                        printf("FXLOG %9.3f %s[%d] %.640s\n", at, name, entry->pid, text);
+                        fxlog("FXLOG %9.3f %s[%d] %.640s", at, name, entry->pid, text);
                     } else {
-                        printf("FXLOG %9.3f %s[%d] %.420s\n", at, name, entry->pid, text);
+                        fxlog("FXLOG %9.3f %s[%d] %.420s", at, name, entry->pid, text);
                     }
                 } else ++dropped;
             }
             free(text);
             return true;
         });
-        printf("FXLOG stream %s\n", stream ? "open" : "failed");
+        fxlog("FXLOG stream %s", stream ? "open" : "failed");
         if (!stream) {sleep(3600); return 1;}
         resume(stream);
         for (;;) {
             sleep(300);
-            printf("FXLOG status: seen %u kept %u printed %u\n", seen, kept, printed);
+            fxlog("FXLOG status: seen %u kept %u printed %u", seen, kept, printed);
         }
     }
 }

@@ -40,3 +40,28 @@ static const char d_dpu_ubwc_scanout[] BDE_DC =
 SYSCTL_PROC(_hw, OID_AUTO, unixnu_dpu_ubwc_scanout,
             CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
             unixnu_dpu_ubwc_scanout, "I", d_dpu_ubwc_scanout);
+
+static int unixnu_console_log SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+    if (!req->newptr) return 0;
+    const int auth = unixnu_require_root(req);
+    if (auth) return auth;
+    char buf[768];
+    size_t len = req->newlen;
+    if (len == 0) return 0;
+    if (len >= sizeof(buf)) len = sizeof(buf) - 1;
+    const int error = SYSCTL_IN(req, buf, len);
+    if (error) return error;
+    buf[len] = '\0';
+    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) {
+        buf[--len] = '\0';
+    }
+    if (len > 0) printf("%s\n", buf);
+    return 0;
+}
+
+static const char d_console_log[] BDE_DC =
+    "Append root diagnostic line to kernel msgbuf";
+SYSCTL_PROC(_hw, OID_AUTO, unixnu_console_log,
+            CTLTYPE_STRING | CTLFLAG_WR | CTLFLAG_LOCKED, NULL, 0,
+            unixnu_console_log, "A", d_console_log);
