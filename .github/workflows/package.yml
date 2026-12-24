@@ -22,7 +22,7 @@ on:
         type: string
         default: ""
       nativemetal_ref:
-        description: "UniXNU/NativeMetal ref (empty: pinned SHA b41ac01)"
+        description: "UniXNU/NativeMetal ref (empty: pinned SHA 13fdbea)"
         type: string
         default: ""
       init_data:
@@ -86,7 +86,7 @@ jobs:
             fi
           }
           UNIXNU_REF=$(resolve_ref "UniXNU/UniXNU" "$INPUT_UNIXNU_REF")
-          NATIVEMETAL_REF="${INPUT_NATIVEMETAL_REF:-b41ac015eab73e55add97c8e700c7af4b1508d2f}"
+          NATIVEMETAL_REF="${INPUT_NATIVEMETAL_REF:-13fdbead63070f54d7f0a95dfbbac80874fc1c81}"
           {
             echo "unixnu_ref=$UNIXNU_REF"
             echo "nativemetal_ref=$NATIVEMETAL_REF"
