@@ -495,8 +495,12 @@ __attribute__((noinline)) void ifpcKeepaliveClearIfIdle() {
     const sheng_gpu_ifpc_guard_ops ops{&kIfpcOps, gmuWrAt, ifpcIrqDisable, ifpcIrqRestore, nullptr, nullptr};
     (void)sheng_gpu_ifpc_keepalive_clear_if_idle(&ops, nullptr, &gIfpc.ka);
 }
+extern "C" { volatile uint32_t native_gpu_ifpc_last_fail[2]; }
 __attribute__((noinline)) void logIfpcMmioFail(bool isWrite, uint32_t reg, int rc) {
     native_gpu_ifpc[7] = native_gpu_ifpc[7] + 1u;
+    __atomic_store_n(&native_gpu_ifpc_last_fail[0],
+                     (isWrite ? 0x80000000u : 0u) | (reg & 0x7fffffffu), __ATOMIC_RELEASE);
+    __atomic_store_n(&native_gpu_ifpc_last_fail[1], static_cast<uint32_t>(rc), __ATOMIC_RELEASE);
     if (!ifpcCanSleep()) return;
     uint8_t cur = __atomic_load_n(&gIfpc.fail_logs, __ATOMIC_RELAXED);
     if (cur < 8u && __atomic_compare_exchange_n(&gIfpc.fail_logs, &cur, uint8_t(cur + 1u), false,
@@ -551,11 +555,14 @@ __attribute__((noinline)) int ringMmioIfpc(bool isWrite, uint32_t reg, uint32_t 
         }
         return 0;
     }
-    // Keepalive-only on reads (never toggle OOB_GPU_SET from ringRead()/preemptRead() paths);
-    // non-WPTR writes may still wake GX via OOB_GPU_SET if needed.
+    // In thread context (ifpcCanSleep()), ALWAYS acquire ACKed GMU_OOB_GPU_SET under gIfpc.lock
+    // before ANY GX read or non-WPTR GX write so GMU CM3 cannot collapse GX mid-AHB transaction
+    // and ifpcResumeFromLoad() cannot race KEEPALIVE 1->0 against an in-flight read.
+    // In IRQ/non-sleepable context, fail closed via keepalive-only if GX is not live-ready.
+    const bool canOob = ifpcCanSleep();
     const sheng_gpu_ifpc_guard_ops ops{&kIfpcOps, gmuWrAt, ifpcIrqDisable, ifpcIrqRestore,
-                                       isWrite ? ifpcOobAcquire : nullptr,
-                                       isWrite ? ifpcOobRelease : nullptr};
+                                       canOob ? ifpcOobAcquire : nullptr,
+                                       canOob ? ifpcOobRelease : nullptr};
     const int rc = sheng_gpu_ifpc_fenced_mmio(&ops, nullptr, &gIfpc.ka, isWrite ? 1 : 0, reg, writeVal, readOut);
     if (rc != 0) {
         logIfpcMmioFail(isWrite, reg, rc);
@@ -2737,12 +2744,22 @@ extern "C" void sheng_gpu_sleep_quiesce(void) {
     if (__atomic_load_n(&gDcvsArmed, __ATOMIC_SEQ_CST))
         thread_wakeup(event_t(&gDcvsArmed));
 }
+static thread_call_t gGpuDispPowerCall;
+static volatile uint32_t gGpuDispPowerWant = 1u;
+static void gpuDispPowerOffAsync(thread_call_param_t, thread_call_param_t) {
+    if (__atomic_load_n(&gGpuDispPowerWant, __ATOMIC_ACQUIRE) == 0u) {
+        sheng_gpu_sleep_quiesce();
+    }
+}
 extern "C" void fuxi_gpu_dcvs_wake(void) {
     sheng_gpu_note_display_wait();
 }
 extern "C" void fuxi_gpu_display_power(bool on) {
+    __atomic_store_n(&gGpuDispPowerWant, on ? 1u : 0u, __ATOMIC_RELEASE);
     if (on) {
         sheng_gpu_note_display_wait();
+    } else if (thread_call_t call = __atomic_load_n(&gGpuDispPowerCall, __ATOMIC_ACQUIRE)) {
+        thread_call_enter(call);
     } else {
         sheng_gpu_sleep_quiesce();
     }
@@ -2850,6 +2867,7 @@ void gpuDcvsThread(void *, wait_result_t) {
     const bool dcvsMmioRptr = bootArg(kArgDcvsMmioRptr, 0) != 0;
     const bool tracePerf=bootArg("gpu-perf",0)==1;unsigned perfTick=0;
     uint64_t floorIdleSince = lastT;
+    uint64_t lightNs = 0;
     unsigned sleepMs = 16;
     for (;;) {
         if (&sheng_system_sleeping && __atomic_load_n(&sheng_system_sleeping, __ATOMIC_ACQUIRE)) {
@@ -2872,6 +2890,7 @@ void gpuDcvsThread(void *, wait_result_t) {
             lastT = mach_absolute_time();
             idleSince = lastT;
             floorIdleSince = lastT;
+            lightNs = 0;
             lastSubmits = gpuSubmits();
         }
         (void)waitForGpuDemand(eligible, sleepMs, lastT);
@@ -2943,7 +2962,10 @@ void gpuDcvsThread(void *, wait_result_t) {
             idleSince = t;
             if (idle) {
                 idle = false;
-                if (cfg.allow_boost) {
+                if (cfg.allow_boost &&
+                    (busyNs >= SHENG_GPU_DISPLAY_WAKE_JOB_NS ||
+                     busyNs * 1000ull >= ns * SHENG_GPU_DISPLAY_WAKE_BUSY_PM ||
+                     t < touchEnd)) {
                     wakeEnd = t + wakeAbs;
                     native_gpu_dcvs[14] = native_gpu_dcvs[14] + 1;
                 }
@@ -3005,14 +3027,26 @@ void gpuDcvsThread(void *, wait_result_t) {
             else native_gpu_dcvs[3] = native_gpu_dcvs[3] + 1;
             dcvsState.down = 0;
         }
-        if (ifpcFlag(kIfpcFlagEnabled) && ifpcFlag(kIfpcFlagLoadKeepalive)) {
+        {
             const uint32_t gpuBusyNowPm = sumNs ? (uint32_t)(sumBusy * 1000ull / sumNs) : 0u;
-            const bool pausedNow = ifpcFlag(kIfpcFlagPaused);
-            const bool wantPause = sheng_gpu_ifpc_should_pause(
-                cur, cfg.floor, gpuBusyNowPm, activeGpuRender ? 1 : 0,
-                panelOff ? 1 : 0, quietNs, pausedNow ? 1 : 0) != 0;
-            if (wantPause && !pausedNow) ifpcPauseForLoad();
-            else if (!wantPause && pausedNow) ifpcResumeFromLoad();
+            // On iOS, SpringBoard / animated wallpaper clients submit Metal at 1-2% GPU busy,
+            // setting activeGpuRender=true. Only treat it as heavy 3D rendering for IFPC when
+            // GPU busy >= SHENG_GPU_IFPC_LIGHT_BUSY_PM (80 pm).
+            const bool ifpcActiveRender = activeGpuRender && gpuBusyNowPm >= SHENG_GPU_IFPC_LIGHT_BUSY_PM;
+            if (!panelOff && !ifpcActiveRender && cur <= SHENG_GPU_IFPC_LIGHT_MAX_LEVEL &&
+                gpuBusyNowPm < SHENG_GPU_IFPC_LIGHT_BUSY_PM) {
+                if (lightNs < SHENG_GPU_IFPC_RESUME_LIGHT_NS) lightNs += ns;
+            } else {
+                lightNs = 0;
+            }
+            if (ifpcFlag(kIfpcFlagEnabled) && ifpcFlag(kIfpcFlagLoadKeepalive)) {
+                const bool pausedNow = ifpcFlag(kIfpcFlagPaused);
+                const bool wantPause = sheng_gpu_ifpc_should_pause_ex(
+                    cur, cfg.floor, gpuBusyNowPm, ifpcActiveRender ? 1 : 0,
+                    panelOff ? 1 : 0, quietNs, lightNs, pausedNow ? 1 : 0) != 0;
+                if (wantPause && !pausedNow) ifpcPauseForLoad();
+                else if (!wantPause && pausedNow) ifpcResumeFromLoad();
+            }
         }
         eligible = sheng_gpu_dcvs_eligible(&cfg, dcvsState.cooling, gpuMc, cur);
         if (tracePerf || cur != cfg.floor || active || ringPending || (cfg.allow_boost && (t < touchEnd || t < wakeEnd)) ||
@@ -3035,6 +3069,11 @@ void gpuDcvsThread(void *, wait_result_t) {
     }
 }
 void startGpuDcvs() {
+    if (!__atomic_load_n(&gGpuDispPowerCall, __ATOMIC_ACQUIRE)) {
+        thread_call_t call = thread_call_allocate_with_options(
+            gpuDispPowerOffAsync, nullptr, THREAD_CALL_PRIORITY_HIGH, THREAD_CALL_OPTIONS_ONCE);
+        __atomic_store_n(&gGpuDispPowerCall, call, __ATOMIC_RELEASE);
+    }
     thread_t thread = nullptr;
     if (kernel_thread_start(gpuDcvsThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
 }

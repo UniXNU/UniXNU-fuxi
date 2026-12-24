@@ -14,6 +14,7 @@
 #include <libkern/c++/OSSerialize.h>
 #include <kern/task.h>
 #include <kern/thread.h>
+#include <kern/thread_call.h>
 #include <sys/proc.h>
 #include <pexpert/pexpert.h>
 #include <mach/kmod.h>
@@ -75,11 +76,27 @@ extern "C" volatile uint64_t native_legacy_e1_stats[16];
 extern "C" volatile uint32_t native_gpu_dcvs[15];
 extern "C" volatile uint32_t native_gpu_dcvs_windows[8];
 extern "C" volatile uint32_t native_gpu_ifpc[12] __attribute__((weak_import));
+extern "C" volatile uint32_t native_gpu_ifpc_last_fail[2] __attribute__((weak_import));
 extern "C" volatile uint32_t native_gpu_fault_irq[8] __attribute__((weak_import));
 extern "C" uint32_t native_gpu_restart[4] __attribute__((weak_import));
 extern "C" volatile uint32_t native_gpu_irq_masked __attribute__((weak_import));
 extern "C" void native_gpu_ao_diag(uint32_t out[3]) __attribute__((weak_import));
 extern "C" bool native_adreno_preempt_stats(uint32_t *) __attribute__((weak_import));
+extern "C" size_t fuxi_cpufreq_snap_line(char *out, size_t capacity) __attribute__((weak_import));
+extern "C" volatile uint32_t native_cpufreq_frame[2] __attribute__((weak_import));
+extern "C" volatile uint32_t native_cpufreq_gov[9] __attribute__((weak_import));
+extern "C" unsigned sheng_thermal_row(unsigned index, char *row, unsigned size) __attribute__((weak_import));
+extern "C" volatile uint32_t sheng_thermal_pressure_level __attribute__((weak_import));
+extern "C" volatile int32_t native_thermal_level_state __attribute__((weak_import));
+extern "C" volatile int32_t native_charge_thermal_stats[16] __attribute__((weak_import));
+extern "C" volatile int32_t native_charger_stats[16] __attribute__((weak_import));
+extern "C" volatile uint32_t armcpu_cpu_init_completed __attribute__((weak_import));
+extern "C" volatile int32_t armcpu_psci[4] __attribute__((weak_import));
+extern "C" volatile uint32_t native_wifi_aspm[6] __attribute__((weak_import));
+extern "C" int native_ufs_ah8_control(int set, int value) __attribute__((weak_import));
+extern "C" volatile int32_t native_backlight_stats[16] __attribute__((weak_import));
+extern "C" uint32_t fuxi_mm_rail_active_mask(void) __attribute__((weak_import));
+extern "C" uint32_t fuxi_mm_rail_clients_mask(void) __attribute__((weak_import));
 extern "C" volatile uint64_t native_adreno_fence_wake[8];
 extern "C" void native_legacy_direct_snapshot(void);
 extern "C" volatile uint32_t native_data_persist_state, native_data_persist_header, native_data_write_back;
@@ -102,6 +119,7 @@ extern "C" volatile int native_touch_last_x, native_touch_last_y;
 extern "C" volatile int32_t native_haptics_stats[10];
 extern "C" volatile int32_t native_modem_probe_stats[8] __attribute__((weak_import));
 extern "C" volatile int32_t native_sdx70_boot_stats[16] __attribute__((weak_import));
+extern "C" volatile int32_t native_sdx70_power_stats[8] __attribute__((weak_import));
 extern "C" volatile uint32_t native_gnss_loc_stats[6] __attribute__((weak_import));
 extern "C" volatile int32_t native_xigua_service[28] __attribute__((weak_import));
 extern "C" volatile int32_t native_xigua_bbfw[8] __attribute__((weak_import));
@@ -258,6 +276,15 @@ __attribute__((noinline)) void native_legacy_display_checkpoint(void) {
 __attribute__((noinline)) void native_legacy_gop_mapping_checkpoint(void) { __asm__ volatile("" ::: "memory"); }
 __attribute__((noinline)) void native_legacy_client_checkpoint(void) { __asm__ volatile("" ::: "memory"); }
 
+static thread_call_t gDisplayPmAsyncCall;
+static volatile uint32_t gDisplayPmAsyncWant = 1u;
+
+static void fuxiDisplayPmAsync(thread_call_param_t, thread_call_param_t) {
+    const bool on = __atomic_load_n(&gDisplayPmAsyncWant, __ATOMIC_ACQUIRE) != 0u;
+    fuxi_gpu_display_power(on);
+    fuxi_wifi_display_power(on);
+}
+
 void native_legacy_pm_observed(unsigned stage, IOReturn status, unsigned long ordinal) {
     native_legacy_pm_stage = stage;
     native_legacy_pm_status = status;
@@ -273,8 +300,15 @@ void native_legacy_pm_observed(unsigned stage, IOReturn status, unsigned long or
                 qcom_dsi_backlight_display_power(on);
             } else {
                 fuxi_cpufreq_display_power(on);
-                fuxi_gpu_display_power(on);
-                fuxi_wifi_display_power(on);
+                // Decouple GPU/Wi-Fi display power transitions off the synchronous IOKit PM workloop
+                // so a slow GPU HFI exchange or Wi-Fi state lock can never stall display PM callbacks.
+                __atomic_store_n(&gDisplayPmAsyncWant, on ? 1u : 0u, __ATOMIC_RELEASE);
+                if (thread_call_t call = __atomic_load_n(&gDisplayPmAsyncCall, __ATOMIC_ACQUIRE)) {
+                    thread_call_enter(call);
+                } else {
+                    fuxi_gpu_display_power(on);
+                    fuxi_wifi_display_power(on);
+                }
             }
         }
     }
@@ -710,12 +744,18 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                (int)native_wifi_mhi[0], native_wifi_mhi[1], native_wifi_mhi[3], native_wifi_mhi[4], native_wifi_mhi[5],
                native_wifi_mhi[6], native_wifi_mhi[7], native_wifi_mhi[8]);
         const volatile uint32_t *d = native_legacy_direct;
-        printf("[fuxi-snap-io t=%us] touch n=%u raw=(%d,%d) hid=%u irq=%u/%u | dpu flips=%u fence=%u(max=%uus to=%u slow=%u) | hap=%d(%d+%d/%d)\n",
+        printf("[fuxi-snap-io t=%us] touch n=%u raw=(%d,%d) hid=%u irq=%u/%u | dpu flips=%u fence=%u(max=%uus to=%u slow=%u) | hap=%d(%d+%d/%d) | bl=%d(pwr=%u dbv=%d tx=%d/%d rc=%d)\n",
                sec, native_touch_contacts, native_touch_last_x, native_touch_last_y,
                native_touch_hid_reports, native_touch_irq_stats[1], native_touch_irq_stats[2],
                d[0], d[9], d[11], d[12], d[13],
                (int)native_haptics_stats[0], (int)native_haptics_stats[6],
-               (int)native_haptics_stats[7], (int)native_haptics_stats[8]);
+               (int)native_haptics_stats[7], (int)native_haptics_stats[8],
+               &native_backlight_stats ? (int)native_backlight_stats[0] : -99,
+               native_legacy_panel_off ? 0u : 1u,
+               &native_backlight_stats ? (int)native_backlight_stats[2] : -1,
+               &native_backlight_stats ? (int)native_backlight_stats[7] : 0,
+               &native_backlight_stats ? (int)native_backlight_stats[8] : 0,
+               &native_backlight_stats ? (int)native_backlight_stats[9] : 0);
         {
             char gbuf[224];
             snprintf(gbuf, sizeof gbuf,
@@ -734,9 +774,14 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
             if (&native_gpu_ifpc) {
                 uint32_t ao[3] = {}, pre[26] = {};
                 if (&native_gpu_ao_diag) native_gpu_ao_diag(ao);
-                if (&native_adreno_preempt_stats && (native_gpu_ifpc[2] & 3u) == 0u)
+                // Never issue live GX MMIO reads (preemptRead(0x8a0)) from stall-diag while IFPC
+                // is wanted or armed: only poll native_adreno_preempt_stats when IFPC is completely off.
+                if (&native_adreno_preempt_stats &&
+                    native_gpu_ifpc[0] == 0u && native_gpu_ifpc[1] == 0u &&
+                    (native_gpu_ifpc[2] & 3u) == 0u) {
                     (void)native_adreno_preempt_stats(pre);
-                printf("[fuxi-snap-ifpc t=%us] st=%u/%x off=%u/%u fw=%u/%u/%u/%u flt=%u/%x rst=%u/%u pre=%u/%u/%u/%u ao=%x/%x/%x msk=%u\n",
+                }
+                printf("[fuxi-snap-ifpc t=%us] st=%u/%x off=%u/%u fw=%u/%u/%u/%u flt=%u/%x rst=%u/%u pre=%u/%u/%u/%u ao=%x/%x/%x msk=%u lf=%x/%d\n",
                        sec, native_gpu_ifpc[1], native_gpu_ifpc[2],
                        native_gpu_ifpc[3], native_gpu_ifpc[4],
                        native_gpu_ifpc[5], native_gpu_ifpc[6], native_gpu_ifpc[7], native_gpu_ifpc[8],
@@ -746,8 +791,51 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                        &native_gpu_restart ? native_gpu_restart[1] : 0u,
                        pre[0], pre[1], pre[2], pre[8],
                        ao[0], ao[1], ao[2],
-                       &native_gpu_irq_masked ? native_gpu_irq_masked : 0u);
+                       &native_gpu_irq_masked ? native_gpu_irq_masked : 0u,
+                       &native_gpu_ifpc_last_fail ? native_gpu_ifpc_last_fail[0] : 0u,
+                       &native_gpu_ifpc_last_fail ? (int)native_gpu_ifpc_last_fail[1] : 0);
             }
+            if (&fuxi_cpufreq_snap_line) {
+                char cbuf[192];
+                if (fuxi_cpufreq_snap_line(cbuf, sizeof cbuf) > 0) {
+                    printf("[fuxi-snap-cpu t=%us] %s | frame=%u/%u gov=%uM/%u%%,%uM/%u%%,%uM/%u%%\n",
+                           sec, cbuf,
+                           &native_cpufreq_frame ? native_cpufreq_frame[0] : 0u,
+                           &native_cpufreq_frame ? native_cpufreq_frame[1] : 0u,
+                           &native_cpufreq_gov ? native_cpufreq_gov[1] : 0u,
+                           &native_cpufreq_gov ? native_cpufreq_gov[2] : 0u,
+                           &native_cpufreq_gov ? native_cpufreq_gov[4] : 0u,
+                           &native_cpufreq_gov ? native_cpufreq_gov[5] : 0u,
+                           &native_cpufreq_gov ? native_cpufreq_gov[7] : 0u,
+                           &native_cpufreq_gov ? native_cpufreq_gov[8] : 0u);
+                }
+            }
+            if (&sheng_thermal_row) {
+                char tbuf[192];
+                if (sheng_thermal_row(0u, tbuf, (unsigned)sizeof tbuf) > 0u) {
+                    printf("[fuxi-snap-therm t=%us] %s | lvl=%u(st=%d) vskin=%d fcc=%d/%d usb=%dmV/%dmA\n",
+                           sec, tbuf,
+                           &sheng_thermal_pressure_level ? sheng_thermal_pressure_level : 0u,
+                           &native_thermal_level_state ? (int)native_thermal_level_state : -1,
+                           &native_charge_thermal_stats ? (int)native_charge_thermal_stats[1] : -1,
+                           &native_charge_thermal_stats ? (int)native_charge_thermal_stats[8] : -1,
+                           &native_charge_thermal_stats ? (int)native_charge_thermal_stats[9] : -1,
+                           &native_charger_stats ? (int)native_charger_stats[6] : -1,
+                           &native_charger_stats ? (int)native_charger_stats[7] : -1);
+                }
+            }
+            printf("[fuxi-snap-pwr t=%us] edge=%u psci=%d/%d/%d aspm=%u/%u(%#x) ufs_ah8=%dms mm=%#x/%#x\n",
+                   sec,
+                   &armcpu_cpu_init_completed ? armcpu_cpu_init_completed : 0u,
+                   &armcpu_psci ? (int)armcpu_psci[0] : -1,
+                   &armcpu_psci ? (int)armcpu_psci[1] : -1,
+                   &armcpu_psci ? (int)armcpu_psci[2] : -1,
+                   &native_wifi_aspm ? native_wifi_aspm[1] : 0u,
+                   &native_wifi_aspm ? native_wifi_aspm[2] : 0u,
+                   &native_wifi_aspm ? native_wifi_aspm[5] : 0u,
+                   &native_ufs_ah8_control ? native_ufs_ah8_control(0, 0) : -1,
+                   &fuxi_mm_rail_active_mask ? fuxi_mm_rail_active_mask() : 0u,
+                   &fuxi_mm_rail_clients_mask ? fuxi_mm_rail_clients_mask() : 0u);
         }
         {
             char abuf[256];
@@ -786,7 +874,7 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                        &native_xigua_bbfw ? (int)native_xigua_bbfw[6] : -1,
                        &native_xigua_bbfw ? (int)native_xigua_bbfw[7] : -1);
                 if (&native_sdx70_boot_stats) {
-                    printf("[fuxi-sdx70 t=%us] st=%d err=%d assign=%d/%d pas=%d/%d/%d/%d/%d qmp=%d smp2p=%#x gl=%d srv=%d ipa=%d gsi=%#x bb=%d\n",
+                    printf("[fuxi-sdx70 t=%us] st=%d err=%d assign=%d/%d pas=%d/%d/%d/%d/%d qmp=%d smp2p=%#x gl=%d srv=%d ipa=%d gsi=%#x bb=%d cx_unvoted=%d irq=%d/%d\n",
                            sec,
                            (int)native_sdx70_boot_stats[0], (int)native_sdx70_boot_stats[1],
                            (int)native_sdx70_boot_stats[2], (int)native_sdx70_boot_stats[3],
@@ -795,7 +883,10 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                            (int)native_sdx70_boot_stats[8], (int)native_sdx70_boot_stats[9],
                            (unsigned)native_sdx70_boot_stats[10], (int)native_sdx70_boot_stats[11],
                            (int)native_sdx70_boot_stats[12], (int)native_sdx70_boot_stats[13],
-                           (unsigned)native_sdx70_boot_stats[14], (int)native_sdx70_boot_stats[15]);
+                           (unsigned)native_sdx70_boot_stats[14], (int)native_sdx70_boot_stats[15],
+                           &native_sdx70_power_stats ? (int)native_sdx70_power_stats[1] : -1,
+                           &native_sdx70_power_stats ? (int)native_sdx70_power_stats[4] : 0,
+                           &native_sdx70_power_stats ? (int)native_sdx70_power_stats[5] : 0);
                 }
                 if (&native_ipa_init && &native_ipa_ap && &native_ipa_publish && &native_ipa_notify) {
                     printf("[fuxi-ipa t=%us] init=%d/%d/%d/%d(ok=%d err=%d) host=%d/%d/%x/%d/%d/%d cmp=%d/%d/%d ap=%d/%d/%d pub=%d/%d/%d ntf=%d/%d/%d | ctrl=%u/%u/%u(st=%u m=%u p=%u) wda=%u/%u uim=%d/%d/%d radio=%d/%d,%d/%d\n",
@@ -1105,6 +1196,11 @@ void native_legacy_display_late_probe(void) {
                         }
                         finishUnitScalePolicy(true);
                         OSSafeReleaseNULL(displayTreeParent);
+                        if (!__atomic_load_n(&gDisplayPmAsyncCall, __ATOMIC_ACQUIRE)) {
+                            thread_call_t pmCall = thread_call_allocate_with_options(
+                                fuxiDisplayPmAsync, nullptr, THREAD_CALL_PRIORITY_HIGH, THREAD_CALL_OPTIONS_ONCE);
+                            __atomic_store_n(&gDisplayPmAsyncCall, pmCall, __ATOMIC_RELEASE);
+                        }
                         native_legacy_display_checkpoint();
                         // Start SM8550 TSENS thermal sampler and 3-domain EPSS CPU/L3/LPDDR5X governor before GPU & launchd.
                         {

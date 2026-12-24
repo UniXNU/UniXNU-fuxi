@@ -33,11 +33,13 @@ static const char policy_tail[] __attribute__((section("__DATA_CONST,__const")))
 // com.apple.accountsd, com.apple.appleaccountd, com.apple.SecureBackupDaemon, or
 // com.apple.ProtectedCloudKeySyncing — fuxi has active pure-kernel camera, SDX70 CommCenter,
 // GNSS locationd, AppleAuthStore auth/iCloud/APNS, and native battery/thermal reporting.
-// Always-disabled daemons whose Apple hardware (SEP FairPlay, U2/Rose UWB, macOS FSKit) does not
-// exist on SM8550 Xiaomi 13. Kept separate from lite_jobs[] so disabling lite=0 does not re-enable
-// crash-looping hardware-absent daemons; individual labels remain overridable via enable-jobs=.
+// Always-disabled daemons whose Apple hardware (SEP FairPlay, U2/Rose UWB, macOS FSKit,
+// Apple Always-On Sensor) does not exist on SM8550 Xiaomi 13. Kept separate from lite_jobs[]
+// so disabling lite=0 does not re-enable crash-looping hardware-absent daemons; individual
+// labels remain overridable via enable-jobs=.
 static const char always_disabled_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
-    "com.apple.fairplayd.H2,com.apple.fairplayd.A2,com.apple.nearbyd,com.apple.filesystems.fskitd";
+    "com.apple.fairplayd.H2,com.apple.fairplayd.A2,com.apple.nearbyd,com.apple.filesystems.fskitd,"
+    "com.apple.aonsensed";
 
 static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
     "com.apple.photoanalysisd,com.apple.mediaanalysisd,com.apple.mediastream.mstreamd,"
@@ -47,27 +49,28 @@ static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
     "com.apple.mobile.obliteration,com.apple.coreduetd,com.apple.perfpowermetricd,"
     "com.apple.siriinferenced,com.apple.siriknowledged,com.apple.siriactionsd,"
     "com.apple.duetexpertd,com.apple.modelcatalogd,com.apple.coresymbolicationd,"
-    "com.apple.aonsensed,"
     "com.apple.pfd,com.apple.lskdd";
 
 // Always-on board switches (pexpert/gen/bootargs.c reads these after the bootloader command line,
 // which always wins so any switch can be overridden at boot). Keeps board.toml kernel_args well
 // below the 1000-byte bootloader limit while matching full SM8550/sheng performance & reliability.
-// Switches that UniXNU-sheng enables only on macOS (armcpu-edge, platform-sleep, thermal-level,
-// board-clock) stay gated to XNU_TARGET_OS_OSX: enabling them on fuxi iOS 27 wedged boot at ~27s.
+// Switches that UniXNU-sheng enables only on macOS (platform-sleep, thermal-level, board-clock)
+// stay gated to XNU_TARGET_OS_OSX; armcpu-edge=1 and armcpu-psci-idle=2 are enabled on iOS 27
+// independently of platform-sleep to restore E/P cluster scheduling, goldShed, and core power-down.
 char PE_builtin_boot_args[] =
     "owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=0 log=1 "
     "sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040 "
     "timebase-user=1 cs-lazy=1 boot-payload-release=1 "
     "thermal=1 thermal-ms=100 cpufreq-boost=1 gpu-pool=0 "
-    "gop-timed-present=1 kernel_stack_pages=2 acm_fastsim=1 "
+    "gop-timed-present=1 vsync-fixed=0 kernel_stack_pages=2 acm_fastsim=1 "
+    "wifi-aspm=1 native-ufs-ah8=15 armcpu-psci-idle=2 armcpu-edge=1 "
     "exec-env=iconservicesagent:CI_ENABLE_MPS=0 ci-mps=0 "
     "gpu-owned-coherent=1 disable-watchdogd=1 offline-legacy-cpu-present=1 sheng-video=1 "
     "lite=0 no-lc=1 jetsam-min-mb=256 "
     "ios-auth-compat=1 ios-store-compat=1 unixnu-fp-pager=1 thid_should_crash=0 "
     "disable-jobs=com.apple.ReportMemoryException"
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
-    " armcpu-edge=1 platform-sleep=1 thermal-level=1 board-clock=7"
+    " platform-sleep=1 thermal-level=1 board-clock=7"
 #endif
     ;
 

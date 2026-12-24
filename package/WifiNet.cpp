@@ -2242,6 +2242,20 @@ extern "C" unsigned sheng_wifi_rx_rows(char rows[][120], unsigned max) {
   return n;
 }
 
+static thread_call_t gDisplayPowerCall;
+static volatile uint32_t gDisplayPowerWant = 1u;
+static void wifiDisplayPowerApply(bool on) {
+  if (gStateLock) {
+    state_lock();
+    wifi_sm_set_display_power(&gSm, on);
+    state_unlock();
+  }
+  if (sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(on ? 1 : 0);
+}
+static void wifiDisplayPowerAsync(thread_call_param_t, thread_call_param_t) {
+  wifiDisplayPowerApply(__atomic_load_n(&gDisplayPowerWant, __ATOMIC_ACQUIRE) != 0u);
+}
+
 // Called once the module has a station interface and a hardware address.
 extern "C" void sheng_wifi_net_start(const uint8_t mac[6]) {
   if (gIf) return;
@@ -2261,6 +2275,11 @@ extern "C" void sheng_wifi_net_start(const uint8_t mac[6]) {
   gConnectedApPhyCaps = WIFI_PHY_NONE;
   gLastBaudrate = 54000000ull;
   gCachedScan = thread_call_allocate(cached_scan_done, nullptr);
+  if (!__atomic_load_n(&gDisplayPowerCall, __ATOMIC_ACQUIRE)) {
+    thread_call_t call = thread_call_allocate_with_options(
+        wifiDisplayPowerAsync, nullptr, THREAD_CALL_PRIORITY_HIGH, THREAD_CALL_OPTIONS_ONCE);
+    __atomic_store_n(&gDisplayPowerCall, call, __ATOMIC_RELEASE);
+  }
   if (gCmdLock) {
     thread_t cmdThread = nullptr;
     if (kernel_thread_start(wifiCmdThread, nullptr, &cmdThread) == KERN_SUCCESS) {
@@ -2327,13 +2346,16 @@ extern "C" void sheng_wifi_net_start(const uint8_t mac[6]) {
 // Display sleep/wake coordination from LegacyDisplayProbe / FuxiBacklight / FuxiButtonProbe.
 extern "C" void fuxi_wifi_display_power(bool on) {
   __atomic_store_n(&gDisplayAsleep, on ? 0u : 1u, __ATOMIC_RELEASE);
-  if (gStateLock) {
-    state_lock();
-    wifi_sm_set_display_power(&gSm, on);
-    state_unlock();
+  __atomic_store_n(&gDisplayPowerWant, on ? 1u : 0u, __ATOMIC_RELEASE);
+  if (thread_call_t call = __atomic_load_n(&gDisplayPowerCall, __ATOMIC_ACQUIRE)) {
+    thread_call_enter(call);
+  } else {
+    wifiDisplayPowerApply(on);
   }
-  if (sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(on ? 1 : 0);
 }
 extern "C" void sheng_wifi_sleep_radio(int sleeping) {
-  fuxi_wifi_display_power(!sleeping);
+  const bool on = !sleeping;
+  __atomic_store_n(&gDisplayAsleep, on ? 0u : 1u, __ATOMIC_RELEASE);
+  __atomic_store_n(&gDisplayPowerWant, on ? 1u : 0u, __ATOMIC_RELEASE);
+  wifiDisplayPowerApply(on);
 }

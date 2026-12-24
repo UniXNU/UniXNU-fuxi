@@ -636,11 +636,11 @@ def main():
         '-I', iris_dir / 'deps/linux/drivers/media/platform/qcom/iris',
         '-I', plat, '-I', ROOT / 'kits/ArmSmmu4K',
     ]
-    for src in (pkg / 'VideoProbe.cpp', pkg / 'VideoToolboxProbe.cpp',
+    for src in (pkg / 'FuxiMmRails.cpp', pkg / 'VideoProbe.cpp', pkg / 'VideoToolboxProbe.cpp',
                 iris_dir / 'kernel/IrisMedia.cpp', iris_dir / 'kernel/VtHost.cpp', iris_dir / 'kernel/VtParavirt.cpp'):
         compile_from_record(cxx_rec, src, OUT / (src.stem + '.o'), extra=iris_inc, is_cpp=True)
     strip_mod_init(llvm, OUT / 'VtParavirt.o', OUT / 'VtParavirt.late.o', 'VtParavirt.cpp')
-    video_objects += [OUT / 'VideoProbe.o', OUT / 'VideoToolboxProbe.o', OUT / 'IrisMedia.o',
+    video_objects += [OUT / 'FuxiMmRails.o', OUT / 'VideoProbe.o', OUT / 'VideoToolboxProbe.o', OUT / 'IrisMedia.o',
                       OUT / 'VtHost.o', OUT / 'VtParavirt.late.o']
 
     # 13. Bluetooth (QcaBluetooth over QUP2 SE6 GENI UART14).

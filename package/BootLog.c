@@ -47,6 +47,8 @@ extern volatile int32_t native_appsync_sb_status __attribute__((weak_import));
 extern volatile uint32_t native_wifi_aspm[6] __attribute__((weak_import));
 extern volatile int32_t boot_reset_wdt_stats[4] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_ifpc[12] __attribute__((weak_import));
+extern volatile uint32_t native_gpu_ifpc_last_fail[2] __attribute__((weak_import));
+extern volatile int32_t native_backlight_stats[16] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs[15] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_fault_irq[8] __attribute__((weak_import));
 extern uint32_t native_gpu_restart[4] __attribute__((weak_import));
@@ -101,6 +103,8 @@ struct fuxi_ufs_log_hdr {
     uint32_t gpu_dcvs[3];       /* level, changes, failed_votes */
     uint32_t armcpu_spi_storm[2]; /* storm_count, last_storm_intid */
     char panic_text[2048];      /* boot_progress_panic_text snapshot */
+    uint32_t gpu_ifpc_last_fail[2]; /* (isWrite<<31)|reg, rc */
+    int32_t backlight_diag[5];  /* stage, dbv, tx_ok, tx_err, last_rc */
 };
 _Static_assert(sizeof(struct fuxi_ufs_log_hdr) <= kLogBlock, "FXUFSLOG header exceeds 1 block");
 
@@ -377,6 +381,17 @@ static void boot_log_flush_round(void) {
     if (boot_progress_panic_text[0]) {
         memcpy(h->panic_text, boot_progress_panic_text, sizeof(h->panic_text));
         h->panic_text[sizeof(h->panic_text) - 1u] = '\0';
+    }
+    if (&native_gpu_ifpc_last_fail) {
+        h->gpu_ifpc_last_fail[0] = native_gpu_ifpc_last_fail[0];
+        h->gpu_ifpc_last_fail[1] = native_gpu_ifpc_last_fail[1];
+    }
+    if (&native_backlight_stats) {
+        h->backlight_diag[0] = native_backlight_stats[0];
+        h->backlight_diag[1] = native_backlight_stats[2];
+        h->backlight_diag[2] = native_backlight_stats[7];
+        h->backlight_diag[3] = native_backlight_stats[8];
+        h->backlight_diag[4] = native_backlight_stats[9];
     }
 
     if (native_ufs_log_write(0u, 1u, gHdr) && native_ufs_log_sync()) {

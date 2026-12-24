@@ -23,6 +23,11 @@ enum {
 /* Upstream Linux drivers/gpu/drm/msm/msm_gpu_devfreq.c (.polling_ms = 50):
  * a single sample >= 50 ms already covers a full devfreq evaluation window. */
 #define SHENG_GPU_POLL_WINDOW_NS 50000000ull
+/* Minimum GPU demand required before display_wake / wake_active boosts above idle floor:
+ * prevents 0-3% busy background compositor/poster flips (e.g. ~1.5 ms @ 220 MHz) from
+ * jumping to L7/L8 while preserving instant boost on genuine load or touch/scroll bursts. */
+#define SHENG_GPU_DISPLAY_WAKE_BUSY_PM 80u
+#define SHENG_GPU_DISPLAY_WAKE_JOB_NS 4000000ull
 
 #ifdef __APPLE__
 #define SHENG_GPU_RO_CONST __attribute__((section("__DATA_CONST,__const")))
@@ -357,7 +362,11 @@ static inline ShengGpuDcvsDecision sheng_gpu_dcvs_decide(
     ShengGpuDcvsDecision out = {in->cur, 0u, false, false, false, false};
     const unsigned top = (cfg->max_level >= 1u && cfg->max_level <= SHENG_GPU_TOP) ? cfg->max_level : SHENG_GPU_TOP;
     const unsigned tfloor = (cfg->thermal_floor >= 1u && cfg->thermal_floor <= cfg->floor) ? cfg->thermal_floor : cfg->floor;
-    const bool display_bound = cfg->display_wake && in->active && in->disp_age_ns <= cfg->display_bound_ns;
+    const bool demand_for_wake = in->touch_active ||
+        (in->sum_ns > 0ull && in->sum_busy * 1000ull >= in->sum_ns * SHENG_GPU_DISPLAY_WAKE_BUSY_PM) ||
+        in->sum_busy >= SHENG_GPU_DISPLAY_WAKE_JOB_NS;
+    const bool display_bound = cfg->display_wake && in->active && demand_for_wake &&
+        in->disp_age_ns <= cfg->display_bound_ns;
 
     if (in->sum_busy * 100ull >= in->sum_ns * 85ull || in->run_ns >= 50000000ull || display_bound) {
         if (display_bound && in->sum_busy * 100ull < in->sum_ns * 85ull && in->cur < top)
@@ -392,7 +401,7 @@ static inline ShengGpuDcvsDecision sheng_gpu_dcvs_decide(
     if (cfg->allow_boost && in->touch_active) {
         out.want = top;
         out.reason = 5u;
-    } else if (cfg->allow_boost && in->wake_active) {
+    } else if (cfg->allow_boost && in->wake_active && demand_for_wake) {
         const uint64_t wake_mhz = (uint64_t)sheng_gpu_mhz[in->cur] * 2ull > 578ull ? (uint64_t)sheng_gpu_mhz[in->cur] * 2ull : 578ull;
         unsigned wake = sheng_gpu_level_for(wake_mhz);
         if (wake > top) wake = top;

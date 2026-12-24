@@ -1218,7 +1218,7 @@ void serve() {
         }
         ArAnswer a;
         uint64_t rxHost = 0;
-        if (nextAnswer(a, (gAudio.running || gAudio.capturing) ? 10 : 50, &seenWake, &rxHost)) {
+        if (nextAnswer(a, (gAudio.running || gAudio.capturing) ? 10 : 1000, &seenWake, &rxHost)) {
             handle(a, rxHost);
             while (nextAnswer(a, 0, &seenWake, &rxHost)) handle(a, rxHost);
         }

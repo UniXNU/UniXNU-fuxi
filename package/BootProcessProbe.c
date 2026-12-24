@@ -44,8 +44,8 @@ extern uint64_t memorystatus_thaw_count_since_boot __attribute__((weak_import));
 
 #define FUXI_TOP_CPU 5
 #define FUXI_TOP_MEM 5
-#define FUXI_WATCHED 8
-#define FUXI_PREV_SLOTS 512
+#define FUXI_WATCHED 10
+#define FUXI_PREV_SLOTS 2048
 #define FUXI_PREV_PROBE 8
 
 static const char *const kWatchedProcs[FUXI_WATCHED] = {
@@ -57,6 +57,8 @@ static const char *const kWatchedProcs[FUXI_WATCHED] = {
 	"Preferences",
 	"audiomxd",
 	"iconservicesagent",
+	"AppStore",
+	"amsaccountsd",
 };
 
 struct fuxi_prev_thr {
