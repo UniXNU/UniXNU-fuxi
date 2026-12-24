@@ -312,8 +312,8 @@ def sign_binary(binary: Path, identifier: str, entitlements: dict, pagesize: int
     return m[1]
 
 
-def build_fuxi_sh(out_bin: Path, target: str, sdk: str) -> None:
-    src = DEVICE / 'package/fuxi-sh.m'
+def build_fuxi_sh(out_bin: Path, target: str, sdk: str, device_dir: Path) -> None:
+    src = device_dir / 'package/fuxi-sh.m'
     triple = 'arm64e-apple-ios27.0' if target == 'ios27' else 'arm64-apple-darwin'
     cmd = [
         'xcrun', 'clang',
@@ -323,12 +323,11 @@ def build_fuxi_sh(out_bin: Path, target: str, sdk: str) -> None:
         '-Wno-deprecated-declarations',
         '-framework', 'Foundation',
         '-framework', 'CoreFoundation',
-        '-framework', 'IOKit',
         str(src),
         '-o', str(out_bin),
     ]
     if target == 'ios27':
-        cmd[2:2] = ['-target', triple]
+        cmd[2:2] = ['-target', triple, '-D__IOS_PROHIBITED=']
     subprocess.run(cmd, check=True)
     out_bin.chmod(0o755)
 
@@ -369,9 +368,10 @@ def build_dropbear(out_bin: Path, target: str, sdk: str, tarball: Path, work: Pa
     ]
     if target == 'ios27':
         triple = 'arm64e-apple-ios27.0'
-        cppflags = ['-target', triple, '-isysroot', sdk]
+        cppflags = ['-target', triple, '-isysroot', sdk, '-D__IOS_PROHIBITED=']
         extra_cflags += [
             '-target', triple, '-isysroot', sdk,
+            '-D__IOS_PROHIBITED=',
             '-DFUXI_IOS_SHELL_FALLBACK=1',
             '-DFUXI_DEV_ROOT_PW=1',
         ]
@@ -405,6 +405,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     parser.add_argument('target', nargs='?', default='ios27', choices=('ios27', 'macos'))
+    parser.add_argument('--device-dir', type=Path, default=DEVICE)
     parser.add_argument('--cache-dir', type=Path, default=DEVICE / '.cache/dropbear')
     parser.add_argument('--pagesize', type=int, default=default_pagesize, choices=(4096, 16384))
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
@@ -425,7 +426,7 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix='fuxi-dropbear-') as td:
         work = Path(td)
-        build_fuxi_sh(fuxi_sh_bin, args.target, sdk)
+        build_fuxi_sh(fuxi_sh_bin, args.target, sdk, args.device_dir.resolve())
         build_dropbear(dropbear_bin, args.target, sdk, tarball, work, args.jobs)
 
         cdhashes = {}

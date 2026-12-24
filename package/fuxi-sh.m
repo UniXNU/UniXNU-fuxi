@@ -30,8 +30,8 @@
 #include <time.h>
 #include <unistd.h>
 
-// Forward-declare minimal IOKit symbols so compilation works cleanly even if
-// the iPhoneOS SDK omits public IOKit headers.
+// Resolve IOKit symbols at runtime via dlopen so fuxi-sh compiles and links
+// cleanly against iPhoneOS SDKs that omit public IOKit.framework TBDs.
 typedef mach_port_t fx_io_object_t;
 typedef fx_io_object_t fx_io_registry_entry_t;
 typedef fx_io_object_t fx_io_iterator_t;
@@ -39,15 +39,35 @@ typedef fx_io_object_t fx_io_iterator_t;
 #define FX_IO_REG_PLANE_DT      "IODeviceTree"
 #define FX_IO_ITER_RECURSE      0x00000001u
 
-extern fx_io_registry_entry_t IORegistryGetRootEntry(mach_port_t mainPort);
-extern kern_return_t IORegistryEntryCreateIterator(
-    fx_io_registry_entry_t entry, const char plane[128], uint32_t options, fx_io_iterator_t *iterator);
-extern fx_io_object_t IOIteratorNext(fx_io_iterator_t iterator);
-extern kern_return_t IOObjectRelease(fx_io_object_t object);
-extern kern_return_t IORegistryEntryGetName(fx_io_registry_entry_t entry, char name[128]);
-extern kern_return_t IOObjectGetClass(fx_io_object_t object, char className[128]);
-extern kern_return_t IORegistryEntryCreateCFProperties(
-    fx_io_registry_entry_t entry, CFMutableDictionaryRef *properties, CFAllocatorRef allocator, uint32_t options);
+typedef struct {
+    fx_io_registry_entry_t (*GetRootEntry)(mach_port_t mainPort);
+    kern_return_t (*CreateIterator)(fx_io_registry_entry_t entry, const char plane[128], uint32_t options, fx_io_iterator_t *iterator);
+    fx_io_object_t (*IteratorNext)(fx_io_iterator_t iterator);
+    kern_return_t (*ObjectRelease)(fx_io_object_t object);
+    kern_return_t (*GetName)(fx_io_registry_entry_t entry, char name[128]);
+    kern_return_t (*GetClass)(fx_io_object_t object, char className[128]);
+    kern_return_t (*CreateCFProperties)(fx_io_registry_entry_t entry, CFMutableDictionaryRef *properties, CFAllocatorRef allocator, uint32_t options);
+} fx_iokit_api;
+
+static bool loadIOKit(fx_iokit_api *api) {
+    static bool loaded = false;
+    static fx_iokit_api cached = {0};
+    if (!loaded) {
+        void *h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY | RTLD_LOCAL);
+        if (!h) h = RTLD_DEFAULT;
+        cached.GetRootEntry = (fx_io_registry_entry_t (*)(mach_port_t))dlsym(h, "IORegistryGetRootEntry");
+        cached.CreateIterator = (kern_return_t (*)(fx_io_registry_entry_t, const char[128], uint32_t, fx_io_iterator_t *))dlsym(h, "IORegistryEntryCreateIterator");
+        cached.IteratorNext = (fx_io_object_t (*)(fx_io_iterator_t))dlsym(h, "IOIteratorNext");
+        cached.ObjectRelease = (kern_return_t (*)(fx_io_object_t))dlsym(h, "IOObjectRelease");
+        cached.GetName = (kern_return_t (*)(fx_io_registry_entry_t, char[128]))dlsym(h, "IORegistryEntryGetName");
+        cached.GetClass = (kern_return_t (*)(fx_io_object_t, char[128]))dlsym(h, "IOObjectGetClass");
+        cached.CreateCFProperties = (kern_return_t (*)(fx_io_registry_entry_t, CFMutableDictionaryRef *, CFAllocatorRef, uint32_t))dlsym(h, "IORegistryEntryCreateCFProperties");
+        loaded = true;
+    }
+    *api = cached;
+    return cached.GetRootEntry && cached.CreateIterator && cached.IteratorNext &&
+           cached.ObjectRelease && cached.GetName && cached.GetClass && cached.CreateCFProperties;
+}
 
 // Minimal proc_pidinfo layout (matching Darwin sys/proc_info.h PROC_PIDTASKINFO).
 #define FX_PROC_PIDTASKINFO 4
@@ -457,13 +477,13 @@ static int cmdSysctl(int argc, char **argv) {
 // ---------------------------------------------------------------------------
 // Builtin: ioreg
 // ---------------------------------------------------------------------------
-static void ioregWalk(fx_io_registry_entry_t entry, const char *plane,
+static void ioregWalk(const fx_iokit_api *io, fx_io_registry_entry_t entry, const char *plane,
                       const char *filter, bool showProps, int depth) {
     if (depth > 32) return;
     char name[128] = {0};
     char cls[128] = {0};
-    IORegistryEntryGetName(entry, name);
-    IOObjectGetClass(entry, cls);
+    io->GetName(entry, name);
+    io->GetClass(entry, cls);
     bool match = !filter || !*filter ||
                  containsInsensitive(name, filter) ||
                  containsInsensitive(cls, filter);
@@ -474,7 +494,7 @@ static void ioregWalk(fx_io_registry_entry_t entry, const char *plane,
         printf("+-o %s  <class %s>\n", name[0] ? name : "(unnamed)", cls[0] ? cls : "?");
         if (showProps) {
             CFMutableDictionaryRef props = NULL;
-            if (IORegistryEntryCreateCFProperties(entry, &props, kCFAllocatorDefault, 0) == 0 && props) {
+            if (io->CreateCFProperties(entry, &props, kCFAllocatorDefault, 0) == 0 && props) {
                 @autoreleasepool {
                     NSDictionary *dict = CFBridgingRelease(props);
                     for (id k in [[dict allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
@@ -494,17 +514,22 @@ static void ioregWalk(fx_io_registry_entry_t entry, const char *plane,
         }
     }
     fx_io_iterator_t iter = 0;
-    if (IORegistryEntryCreateIterator(entry, plane, 0, &iter) == 0 && iter) {
+    if (io->CreateIterator(entry, plane, 0, &iter) == 0 && iter) {
         fx_io_object_t child;
-        while ((child = IOIteratorNext(iter)) != 0) {
-            ioregWalk(child, plane, filter, showProps, depth + 1);
-            IOObjectRelease(child);
+        while ((child = io->IteratorNext(iter)) != 0) {
+            ioregWalk(io, child, plane, filter, showProps, depth + 1);
+            io->ObjectRelease(child);
         }
-        IOObjectRelease(iter);
+        io->ObjectRelease(iter);
     }
 }
 
 static int cmdIoreg(int argc, char **argv) {
+    fx_iokit_api io = {0};
+    if (!loadIOKit(&io)) {
+        fprintf(stderr, "ioreg: unable to load IOKit symbols\n");
+        return 1;
+    }
     const char *plane = FX_IO_REG_PLANE_SERVICE;
     const char *filter = NULL;
     bool showProps = false;
@@ -518,13 +543,13 @@ static int cmdIoreg(int argc, char **argv) {
         // When filtering for a specific node, show its properties by default.
         showProps = true;
     }
-    fx_io_registry_entry_t root = IORegistryGetRootEntry(MACH_PORT_NULL);
+    fx_io_registry_entry_t root = io.GetRootEntry(MACH_PORT_NULL);
     if (!root) {
         fprintf(stderr, "ioreg: IORegistryGetRootEntry failed\n");
         return 1;
     }
-    ioregWalk(root, plane, filter, showProps, 0);
-    IOObjectRelease(root);
+    ioregWalk(&io, root, plane, filter, showProps, 0);
+    io.ObjectRelease(root);
     return 0;
 }
 

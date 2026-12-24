@@ -430,6 +430,7 @@ def build_cellular_agent(device, work, pagesize, request=None):
 def build_debug_ssh(device, work, pagesize):
     stage = work / 'debug-ssh'
     script('build-debug-ssh.py', stage, 'ios27',
+           '--device-dir', device,
            '--cache-dir', device / '.cache/dropbear',
            '--pagesize', str(pagesize))
     report = json.loads((stage / 'report.json').read_text())
