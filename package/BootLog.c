@@ -3,9 +3,11 @@
 // Writes a bounded 1 MiB FXUFSLOG v2 snapshot (header block 0 + up to 255 blocks of the
 // newest XNU msgbuf stream plus display/UBWC/AppSync/Wi-Fi telemetry) into NativeUfs's
 // reserved 32 MiB log window at the tail of userdata (isolated from APFS Data).
+#include <kern/startup.h>
 #include <kern/thread.h>
 #include <kern/clock.h>
 #include <kern/misc_protos.h>
+#include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
 #include <IOKit/IOLib.h>
 #include <string.h>
@@ -22,6 +24,16 @@ extern struct boot_log_msgbuf *msgbufp;
 extern int native_ufs_log_open(uint64_t *first_lba, uint64_t *blocks, const char **why) __attribute__((weak_import));
 extern int native_ufs_log_write(uint64_t rel, uint32_t blocks, const void *src) __attribute__((weak_import));
 extern int native_ufs_log_sync(void) __attribute__((weak_import));
+extern int native_ufs_log_panic(void) __attribute__((weak_import));
+
+extern int boot_reset_probe(char *, unsigned) __attribute__((weak_import));
+extern int boot_reset_mark_bootloader(char *, unsigned) __attribute__((weak_import));
+extern int boot_reset_watchdog(uint32_t, char *, unsigned) __attribute__((weak_import));
+extern void boot_reset_watchdog_stop(void) __attribute__((weak_import));
+extern int boot_reset_bootloader(char *, unsigned) __attribute__((weak_import));
+extern int boot_reset_wdt_active(void) __attribute__((weak_import));
+extern void boot_reset_psci_emergency(void) __attribute__((weak_import));
+extern int reboot_kernel(int howto, char *message);
 
 extern volatile int32_t native_dpu9_stats[8] __attribute__((weak_import));
 extern volatile uint32_t native_dpu9_ubwc_diag[10] __attribute__((weak_import));
@@ -92,6 +104,50 @@ static uint8_t *gHdr;
 static uint8_t *gChunk;
 static IOLock *gLogLock;
 static uint32_t gChunkBytes;
+static volatile int gPanicked;
+
+static int gResetArmed;
+static int gResetWritable;
+static uint32_t gAutoresetSec;
+static uint32_t gAutoresetClean = 1u;
+static char gResetProbeText[224];
+static char gResetMarkText[64];
+static char gResetWdtText[128];
+
+static uint64_t fuxi_log_ticks(void) {
+    uint64_t value;
+    __asm__ volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(value));
+    return value;
+}
+
+static void fuxi_clean_reboot_thread(void *arg, wait_result_t wr) {
+    (void)arg;
+    (void)wr;
+    reboot_kernel(0 /* RB_AUTOBOOT */, (char *)"autoreset");
+}
+
+// EARLY_BOOT arms PMIC SDAM bootloader-reason and Gunyah WDT only when opt-in
+// autoreset=<seconds> (or uefi-watchdog=1) is passed; normal boots stay untouched.
+static void fuxi_boot_reset_arm(void) {
+    if (__atomic_exchange_n(&gResetArmed, 1, __ATOMIC_ACQ_REL)) return;
+    uint32_t autoreset = 0u, inherited = 0u, clean = 1u;
+    PE_parse_boot_argn("autoreset", &autoreset, sizeof(autoreset));
+    PE_parse_boot_argn("uefi-watchdog", &inherited, sizeof(inherited));
+    PE_parse_boot_argn("autoreset-clean", &clean, sizeof(clean));
+    gAutoresetSec = autoreset;
+    gAutoresetClean = clean ? 1u : 0u;
+    if (!autoreset && !inherited) return;
+    if (&boot_reset_probe && boot_reset_probe(gResetProbeText, sizeof(gResetProbeText)) == 0) {
+        gResetWritable = 1;
+        if (autoreset && &boot_reset_mark_bootloader) {
+            (void)boot_reset_mark_bootloader(gResetMarkText, sizeof(gResetMarkText));
+        }
+        if (&boot_reset_watchdog) {
+            (void)boot_reset_watchdog(autoreset ? autoreset + 30u : 0u, gResetWdtText, sizeof(gResetWdtText));
+        }
+    }
+}
+STARTUP(EARLY_BOOT, STARTUP_RANK_FIRST, fuxi_boot_reset_arm);
 
 static int boot_log_ensure_buffers(void) {
     IOLock *lk = __atomic_load_n(&gLogLock, __ATOMIC_ACQUIRE);
@@ -290,9 +346,47 @@ static void fuxi_boot_log_thread(void *arg, wait_result_t wr) {
     (void)arg;
     (void)wr;
     thread_set_thread_name(current_thread(), "fuxi-boot-log");
+    fuxi_boot_reset_arm();
+    uint64_t freq = 0;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    if (!freq) freq = 19200000ULL;
+    const uint64_t startTicks = fuxi_log_ticks();
+    int resetLogged = 0;
+    int cleanTried = 0;
+    int hardTried = 0;
     for (;;) {
+        if (__atomic_load_n(&gPanicked, __ATOMIC_ACQUIRE)) return;
         boot_log_flush_round();
         if (boot_log_state == 2u) return;
+        if (!resetLogged && boot_log_rounds >= 1u && gResetProbeText[0]) {
+            resetLogged = 1;
+            printf("[fuxi-reset] %s\n", gResetProbeText);
+            if (gResetMarkText[0]) printf("[fuxi-reset] %s\n", gResetMarkText);
+            if (gResetWdtText[0]) printf("[fuxi-reset] %s\n", gResetWdtText);
+        }
+        if (gAutoresetSec > 0u && gResetWritable) {
+            const uint32_t now = (uint32_t)((fuxi_log_ticks() - startTicks) / freq);
+            if (now >= gAutoresetSec && gAutoresetClean && !cleanTried) {
+                cleanTried = 1;
+                printf("[fuxi-reset] autoreset orderly reboot at %us (target=%us)\n", now, gAutoresetSec);
+                boot_log_flush_round();
+                thread_t rthr = THREAD_NULL;
+                if (kernel_thread_start(fuxi_clean_reboot_thread, NULL, &rthr) == KERN_SUCCESS && rthr) {
+                    thread_deallocate(rthr);
+                }
+            }
+            if (now >= gAutoresetSec + (gAutoresetClean ? 35u : 0u) && !hardTried) {
+                hardTried = 1;
+                printf("[fuxi-reset] autoreset direct bootloader reset at %us\n", now);
+                boot_log_flush_round();
+                if (&boot_reset_bootloader) {
+                    char rbuf[96];
+                    int rc = boot_reset_bootloader(rbuf, sizeof(rbuf));
+                    printf("[fuxi-reset] %s (rc=%d)\n", rbuf, rc);
+                    boot_log_flush_round();
+                }
+            }
+        }
         IOSleep(kLogPeriodMs);
     }
 }
@@ -319,5 +413,28 @@ void boot_log_startup_result(const char *stage, int result) {
 }
 
 void boot_log_flush_now(void) {
+    if (__atomic_load_n(&gPanicked, __ATOMIC_ACQUIRE) || ml_at_interrupt_context()) return;
     boot_log_flush_round();
+}
+
+void boot_log_panic_flush(void) {
+    if (&boot_reset_watchdog_stop) boot_reset_watchdog_stop();
+    if (__atomic_exchange_n(&gPanicked, 1, __ATOMIC_ACQ_REL)) return;
+    if (gOpen && gHdr && gChunk && &native_ufs_log_panic && native_ufs_log_panic()) {
+        int32_t msg_size = 0, msg_bufx = 0;
+        const uint32_t msg_bytes = boot_log_write_msgbuf(&msg_size, &msg_bufx);
+        struct fuxi_ufs_log_hdr *h = (struct fuxi_ufs_log_hdr *)gHdr;
+        h->rounds = boot_log_rounds + 1u;
+        h->msg_bytes = msg_bytes;
+        h->msg_size = (uint32_t)msg_size;
+        h->msg_bufx = (uint32_t)msg_bufx;
+        h->msg_wraps = gWraps;
+        (void)native_ufs_log_write(0u, 1u, gHdr);
+        (void)native_ufs_log_sync();
+    }
+    if (gAutoresetSec > 0u && gResetWritable &&
+        (!&boot_reset_wdt_active || !boot_reset_wdt_active()) &&
+        &boot_reset_psci_emergency) {
+        boot_reset_psci_emergency();
+    }
 }

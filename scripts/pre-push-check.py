@@ -225,6 +225,7 @@ def check_host_tests():
             ('fuxi_adc5_host', [tests_dir / 'fuxi_adc5_host.c'], ['-I', pkg]),
             ('bindfs_id_host', [tests_dir / 'bindfs_id_host.c'], ['-I', pkg]),
             ('gpu_ifpc_host', [tests_dir / 'gpu_ifpc_host.c'], ['-I', pkg]),
+            ('boot_reset_host', [tests_dir / 'boot_reset_host.c'], ['-I', pkg, '-lpthread']),
         ]
         for name, srcs, flags in c_tests:
             exe = tmp / name
