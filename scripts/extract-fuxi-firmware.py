@@ -6,6 +6,7 @@ Extracts from images/super.img (Android sparse + LP dynamic partitions -> odm/ve
 images/BTFM.bin (FAT16), and images/NON-HLOS.bin (FAT16):
   - a740_zap.mbn      (odm/firmware/a740_zap.mbn)
   - vpu30_4v.mbn      (odm/firmware/vpu30_4v.mbn)
+  - CAMERA_ICP.mbn    (odm/firmware/CAMERA_ICP.mbn)
   - a740_sqe.fw       (vendor/firmware/a740_sqe.fw)
   - gmu_gen70200.bin  (vendor/firmware/gmu_gen70200.bin)
   - sensors-pack.bin  (built from odm/etc/sensors/config/*.json via QcomQshSensors/scripts/make-sensor-pack.py)
@@ -36,6 +37,7 @@ BOARD_PATH = DEVICE / 'board.toml'
 PINNED_FILES = {
     'a740_zap.mbn': (12088, 'c6e6297e05dd3e97d65fa230d9a19064a6a387fec9628246ef819ff480efa282'),
     'vpu30_4v.mbn': (2306664, '94103850a492aef02590620313a9b45ab6314dcb08fe757b1d4fcc1a2586e03d'),
+    'CAMERA_ICP.mbn': (520856, '30da931f0c4371c34e144e072774708537218c999c51de472e02b1d88f1c72f1'),
     'a740_sqe.fw': (76724, '96fee336424b139100fc60b5b45a907360e4b3936d7e1d00406b9bd80ca48473'),
     'gmu_gen70200.bin': (66844, '1a2a419c39046d3141fc5fed5aa7f971de2db40cc7a1d89693c3e26fad64dd98'),
     'qca/hmtbtfw20.tlv': (None, 'e757354efe4af4260b47ca98da9023e8d90120f3652e836dfb2b72c5d9fb2720'),
@@ -73,8 +75,12 @@ def already_extracted(url: str) -> bool:
     if record.get('source_url') != url:
         return False
     files = record.get('files', {})
-    if not files:
+    if not files or not all(rel in files for rel in PINNED_FILES):
         return False
+    for rel, (exp_bytes, exp_sha) in PINNED_FILES.items():
+        info = files.get(rel) or {}
+        if (exp_bytes is not None and info.get('bytes') != exp_bytes) or info.get('sha256') != exp_sha:
+            return False
     for rel, info in files.items():
         p = CACHE_DIR / rel
         if not p.is_file() or p.stat().st_size != info.get('bytes') or sha256_file(p) != info.get('sha256'):
@@ -309,7 +315,11 @@ def main() -> None:
 
         odm_dir = work / 'odm-root'
         vendor_dir = work / 'vendor-root'
-        extract_erofs_files(odm_img, odm_dir, ['firmware/a740_zap.mbn', 'firmware/vpu30_4v.mbn'])
+        extract_erofs_files(
+            odm_img,
+            odm_dir,
+            ['firmware/a740_zap.mbn', 'firmware/vpu30_4v.mbn', 'firmware/CAMERA_ICP.mbn'],
+        )
         odm_img.unlink(missing_ok=True)
         extract_erofs_files(vendor_img, vendor_dir, ['firmware/a740_sqe.fw', 'firmware/gmu_gen70200.bin'])
         vendor_img.unlink(missing_ok=True)
@@ -317,6 +327,7 @@ def main() -> None:
         copies = [
             (odm_dir / 'firmware/a740_zap.mbn', CACHE_DIR / 'a740_zap.mbn'),
             (odm_dir / 'firmware/vpu30_4v.mbn', CACHE_DIR / 'vpu30_4v.mbn'),
+            (odm_dir / 'firmware/CAMERA_ICP.mbn', CACHE_DIR / 'CAMERA_ICP.mbn'),
             (vendor_dir / 'firmware/a740_sqe.fw', CACHE_DIR / 'a740_sqe.fw'),
             (vendor_dir / 'firmware/gmu_gen70200.bin', CACHE_DIR / 'gmu_gen70200.bin'),
         ]

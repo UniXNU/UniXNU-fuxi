@@ -8,6 +8,7 @@ required extracted firmware blobs for the configured [firmware.image] URL.
 import argparse
 import concurrent.futures
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,16 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _load_pinned_files() -> dict[str, tuple[int | None, str]]:
+    extractor = Path(__file__).resolve().with_name('extract-fuxi-firmware.py')
+    spec = importlib.util.spec_from_file_location('_fuxi_extract_fw', extractor)
+    if spec is None or spec.loader is None:
+        return {}
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return dict(getattr(mod, 'PINNED_FILES', {}))
+
+
 def already_extracted(url: str) -> bool:
     manifest = CACHE_DIR / 'extracted.json'
     if not manifest.is_file():
@@ -41,8 +52,13 @@ def already_extracted(url: str) -> bool:
     if record.get('source_url') != url:
         return False
     files = record.get('files', {})
-    if not files:
+    pinned = _load_pinned_files()
+    if not files or not all(rel in files for rel in pinned):
         return False
+    for rel, (exp_bytes, exp_sha) in pinned.items():
+        info = files.get(rel) or {}
+        if (exp_bytes is not None and info.get('bytes') != exp_bytes) or info.get('sha256') != exp_sha:
+            return False
     for rel, info in files.items():
         p = CACHE_DIR / rel
         if not p.is_file() or p.stat().st_size != info.get('bytes') or sha256_file(p) != info.get('sha256'):

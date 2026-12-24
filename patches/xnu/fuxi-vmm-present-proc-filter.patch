@@ -28,7 +28,7 @@ index fb0b67c..aeae540 100644
  
 +extern const char *proc_best_name(proc_t p);
 +volatile uint32_t native_vmm_hide_hits = 0;
-+static const char native_vmm_hide_default[] = "adid,fairplaydeviceidentityd,akd,absd,corebrightnessd,apsd,identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,Preferences,AppStore,appstored,itunesstored,itunescloudd,storekitd,amsaccountsd,appleaccountd,Music,audiomxd,hapticd,mediaplaybackd,mediaserverd,AudioConverterService,cameracaptured,ControlCenter,wifip2pd,sharingd,rapportd,Weather,WeatherWidget,backboardd,CommCenter,CommCenterMobileHelper,CommCenterRootHelper,abm-helper,cellularcertd,WirelessRadioManagerd,callservicesd,fuxi-cellular";
++static const char native_vmm_hide_default[] = "adid,fairplaydeviceidentityd,akd,absd,corebrightnessd,apsd,identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,Preferences,AppStore,appstored,itunesstored,itunescloudd,storekitd,amsaccountsd,appleaccountd,Music,audiomxd,hapticd,mediaplaybackd,mediaserverd,AudioConverterService,cameracaptured,ControlCenter,wifip2pd,sharingd,rapportd,Weather,WeatherWidget,backboardd,CommCenter,CommCenterMobileHelper,CommCenterRootHelper,abm-helper,cellularcertd,WirelessRadioManagerd,callservicesd,fuxi-cellular,jetpackassetd,amsengagementd,accountsd,promotedcontentd,adprivacyd,appstorecomponentsd,clipserviced";
 +
 +static bool
 +native_vmm_present_hidden_in_list(const char *list, const char *pname)

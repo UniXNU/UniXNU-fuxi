@@ -135,6 +135,11 @@ def check_configs():
         raise CheckFailure('fuxi-owner-skip-launch-constraints.patch duplicates UniXNU zzyc-owner-skip-launch-constraints.patch')
     if 'fuxi-swapin-io-priority.patch' not in series_text.splitlines():
         raise CheckFailure('patches/xnu/series must include fuxi-swapin-io-priority.patch for Freezer thaw I/O priority')
+    if 'fuxi-jetpack-cache-sandbox.patch' not in series_text.splitlines():
+        raise CheckFailure('patches/xnu/series must include fuxi-jetpack-cache-sandbox.patch for AppStore/Music JetPackCache read access')
+    fw_tools = rt.get('firmware_tools', [])
+    if 'scripts/stage-camera-firmware.py' not in fw_tools:
+        raise CheckFailure('board.toml [payload.runtime].firmware_tools must include scripts/stage-camera-firmware.py')
     if board.get('adt', {}).get('defaults', {}).get('u32', {}).get('kern.vm_compressor') != 32:
         raise CheckFailure('board.toml [adt.defaults.u32] must set kern.vm_compressor = 32 (VM_PAGER_FREEZER_WITH_SWAP)')
     if any(arg.startswith('vm_compressor=2') for arg in kernel_args):
@@ -159,8 +164,8 @@ def check_configs():
     vmm_patch = (DEVICE / 'patches/xnu/fuxi-vmm-present-proc-filter.patch').read_text()
     vm_match = re.search(r'native_vmm_hide_default\[\]\s*=\s*"([^"]+)"', vmm_patch)
     vmm_items = vm_match.group(1).split(',') if vm_match else []
-    if 'backboardd' not in vmm_items or 'CommCenter' not in vmm_items:
-        raise CheckFailure('fuxi-vmm-present-proc-filter.patch native_vmm_hide_default must include backboardd and CommCenter')
+    if 'backboardd' not in vmm_items or 'CommCenter' not in vmm_items or 'jetpackassetd' not in vmm_items:
+        raise CheckFailure('fuxi-vmm-present-proc-filter.patch native_vmm_hide_default must include backboardd, CommCenter, and jetpackassetd')
     if len(vm_match.group(1)) > 767:
         raise CheckFailure(f'fuxi-vmm-present-proc-filter.patch native_vmm_hide_default exceeds 767 bytes: {len(vm_match.group(1))}')
     diag_export = (DEVICE / 'package/BootDiagExport.c').read_text()

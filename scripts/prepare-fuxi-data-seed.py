@@ -154,8 +154,14 @@ def main() -> None:
                     for name in (
                         'keybags', 'keybags/backup', 'mobile/tmp', 'tmp', 'run', 'vm',
                         'wireless', 'wireless/baseband_data', 'wireless/Library',
-                        'containers/Bundle', 'containers/Data/System',
-                        'containers/Shared/SystemGroup', 'containers/Temp',
+                        'containers/Bundle', 'containers/Data/InternalDaemon',
+                        'containers/Data/System', 'containers/Shared/SystemGroup',
+                        'containers/Temp',
+                        'mobile/Containers/Data/Application',
+                        'mobile/Containers/Data/InternalDaemon',
+                        'mobile/Containers/Data/PluginKitPlugin',
+                        'mobile/Containers/Shared/AppGroup',
+                        'mobile/Containers/Temp',
                     ):
                         (data_mount / name).mkdir(parents=True, exist_ok=True)
                     (data_mount / 'tmp').chmod(0o1777)

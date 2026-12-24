@@ -33,3 +33,4 @@ fuxi-memwired-booter-size-accounting.patch
 host-vm-stats-count-ratelimit.patch
 fuxi-rootvnode-union-refcount.patch
 fuxi-swapin-io-priority.patch
+fuxi-jetpack-cache-sandbox.patch

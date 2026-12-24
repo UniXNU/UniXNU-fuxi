@@ -5,7 +5,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 index f8cb56a..298eaa6 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -6955,6 +6955,251 @@ exec_extract_strings(struct image_params *imgp)
+@@ -6955,6 +6955,258 @@ exec_extract_strings(struct image_params *imgp)
  		imgp->ip_envc++;
  	}
  
@@ -119,6 +119,13 @@ index f8cb56a..298eaa6 100644
 +			"nehelper",
 +			"Passwords",
 +			"Spotlight",
++			"managedappdistributiond",
++			"CategoriesService",
++			"SeymourMetricsService",
++			"clipserviced",
++			"appstorecomponentsd",
++			"AppStoreWidgetsExtension",
++			"ProductPageExtension",
 +		};
 +		static int ios_auth_enabled = -1;
 +		static int ios_store_enabled = -1;
@@ -270,7 +277,7 @@ index 9f90247..0382f60 100644
  
  /*
   * define MB_DEBUG to display run-time debugging information
-@@ -1614,6 +1616,153 @@ __mac_syscall(proc_t p, struct __mac_syscall_args *uap, int *retv __unused)
+@@ -1614,6 +1616,161 @@ __mac_syscall(proc_t p, struct __mac_syscall_args *uap, int *retv __unused)
  	}
  
  done:
@@ -368,6 +375,14 @@ index 9f90247..0382f60 100644
 +			"com.apple.nehelper",
 +			"com.apple.Passwords",
 +			"com.apple.Spotlight",
++			"com.apple.managedappdistributiond",
++			"com.apple.ctcategories.service",
++			"com.apple.Seymour.Metrics.xpc",
++			"com.apple.ClipServices.clipserviced",
++			"com.apple.appstorecomponentsd",
++			"com.apple.AppStore.AppStoreWidgetsExtension",
++			"com.apple.AppStore.Widgets",
++			"com.apple.AppStore.ProductPageExtension",
 +		};
 +		static int ios_auth_amfi = -1;
 +		static int ios_store_amfi = -1;

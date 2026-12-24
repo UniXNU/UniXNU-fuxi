@@ -10,7 +10,7 @@ Invoked by unixnu.runtime with --request <request.json>:
   - QcomCellularAgent (fuxi-cellular LaunchDaemon for SDX70 CommCenter pdp_ip0 networking)
   - Ath12kWifi userspace (unixnu-wpa_supplicant + fuxi-logdump + WCN7850 firmware)
   - QcaBluetooth userspace (BlueTool + bluetoothd + QcaBTType0.dylib + WCN7850 BT firmware)
-  - QcomIris VPU firmware (vpu30_4v.mbn) + QcomQshSensors pack (sensors/pack.bin)
+  - QcomIris VPU firmware (vpu30_4v.mbn) + Titan 780 ICP firmware (CAMERA_ICP.mbn) + QcomQshSensors pack (sensors/pack.bin)
   - V57AP AppSync (UniXNUAppSync.dylib + libunixnu-ldid.dylib + installd/helper/SpringBoard)
   - Merged 16 KiB-signed OS xpc/launchd.plist + owner-trust.bundle
 """
@@ -513,6 +513,7 @@ def _runtime_fingerprint(request: dict, device: Path, tree: Path, pagesize: int,
         device / 'scripts/build-bluetooth-userspace.py',
         device / 'scripts/build-appsync.py',
         device / 'scripts/stage-video-firmware.py',
+        device / 'scripts/stage-camera-firmware.py',
         device / 'package/fuxi-logdump.m',
         device / 'drivers/AppleAuthStore',
         device / 'drivers/QcomSdx70Baseband/userspace',
@@ -752,7 +753,7 @@ def main():
             summary['wifi'] = wifi_report
             summary['launchd_cache'] = cache_report
 
-        # 6. Firmware tools (vpu30_4v.mbn) + QcomQshSensors pack (sensors/pack.bin).
+        # 6. Firmware tools (vpu30_4v.mbn, CAMERA_ICP.mbn) + QcomQshSensors pack (sensors/pack.bin).
         for tool in request.get('firmware_tools', []):
             stem = Path(tool).stem
             stage = work / ('firmware-' + stem)
