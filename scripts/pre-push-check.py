@@ -133,8 +133,18 @@ def check_configs():
     series_text = (DEVICE / 'patches/xnu/series').read_text()
     if 'fuxi-owner-skip-launch-constraints.patch' in series_text or (DEVICE / 'patches/xnu/fuxi-owner-skip-launch-constraints.patch').exists():
         raise CheckFailure('fuxi-owner-skip-launch-constraints.patch duplicates UniXNU zzyc-owner-skip-launch-constraints.patch')
-    if 'fuxi-swapin-io-priority.patch' not in series_text.splitlines():
-        raise CheckFailure('patches/xnu/series must include fuxi-swapin-io-priority.patch for Freezer thaw I/O priority')
+    for dup, upstream in (
+        ('fuxi-kqueue-wl-discover-only.patch', 'kqueue-wl-discover-only.patch'),
+        ('fuxi-jetsam-thread-wake-guard.patch', 'jetsam-thread-wake-guard.patch'),
+        ('prelinked-corecrypto-start.patch', 'prelinked-corecrypto-start.patch'),
+        ('fuxi-rootvnode-union-refcount.patch', 'rootvnode-union-refcount.patch'),
+        ('host-vm-stats-count-ratelimit.patch', 'host-vm-stats-count-ratelimit.patch'),
+        ('fuxi-memwired-booter-size-accounting.patch', 'memwired-booter-size-accounting.patch'),
+        ('fuxi-swapin-io-priority.patch', 'swapin-io-priority.patch'),
+        ('fuxi-shared-region-size.patch', 'shared-region-size.patch'),
+    ):
+        if dup in series_text.splitlines() or (DEVICE / 'patches/xnu' / dup).exists():
+            raise CheckFailure(f'{dup} duplicates upstream UniXNU {upstream} (UniXNU#435)')
     if 'fuxi-jetpack-cache-sandbox.patch' not in series_text.splitlines():
         raise CheckFailure('patches/xnu/series must include fuxi-jetpack-cache-sandbox.patch for AppStore/Music JetPackCache read access')
     fw_tools = rt.get('firmware_tools', [])

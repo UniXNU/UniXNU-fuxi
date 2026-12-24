@@ -1,10 +1,7 @@
 # Board patch paths, one per line in application order.
 fuxi-platform-sleep.patch
 fuxi-psci-idle.patch
-prelinked-corecrypto-start.patch
 fuxi-source-storage.patch
-fuxi-jetsam-thread-wake-guard.patch
-fuxi-shared-region-size.patch
 fuxi-ios27-bringup.patch
 fuxi-dyld-pager-source-release.patch
 fuxi-watchdog-policy.patch
@@ -29,9 +26,4 @@ fuxi-vm-apple-protect-decrypt-err.patch
 fuxi-vmm-present-proc-filter.patch
 fuxi-virtual-timebase-24m.patch
 fuxi-window-memory-excluded-ranges.patch
-fuxi-memwired-booter-size-accounting.patch
-host-vm-stats-count-ratelimit.patch
-fuxi-rootvnode-union-refcount.patch
-fuxi-swapin-io-priority.patch
 fuxi-jetpack-cache-sandbox.patch
-fuxi-kqueue-wl-discover-only.patch
