@@ -13,6 +13,9 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <limits.h>
+#include <mach/mach_time.h>
+#include <math.h>
+#include <poll.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -109,12 +112,14 @@ typedef struct fx_stream_entry {
 typedef bool (^fx_stream_block)(fx_stream_entry *entry, int error);
 
 static volatile sig_atomic_t gStopFlag = 0;
+static volatile sig_atomic_t gStopSig = 0;
+static volatile sig_atomic_t gStreamError = 0;
 static int gLastStatus = 0;
 static int gShouldExit = 0;
 static int gExitCode = 0;
 
 static void onSignal(int sig) {
-    (void)sig;
+    gStopSig = sig;
     gStopFlag = 1;
 }
 
@@ -167,7 +172,7 @@ static int cmdHelp(int argc, char **argv) {
     puts(
         "fuxi-sh built-in commands:\n"
         "  dmesg [-n N]                Dump kern.msgbuf (last N lines if -n)\n"
-        "  logstream [-d] [filter...]  Live os_activity_stream (-d adds INFO/DEBUG)\n"
+        "  logstream [-d] [-t S] [flt] Live os_activity_stream (-d INFO/DEBUG, -t timeout)\n"
         "  ps                          List processes (PID, PPID, THR, RSS, CPU, NAME)\n"
         "  sysctl <key...>             Read sysctl value(s) via sysctlbyname\n"
         "  ioreg [-t] [-p] [filter]    Walk IOService (-t IODeviceTree, -p props)\n"
@@ -245,21 +250,58 @@ static int cmdDmesg(int argc, char **argv) {
     fwrite(start, 1, w - (size_t)(start - buf), stdout);
     if (w > 0 && buf[w - 1] != '\n') putchar('\n');
     fflush(stdout);
+    int rc = ferror(stdout) ? 1 : 0;
     free(buf);
-    return 0;
+    return rc;
 }
 
 // ---------------------------------------------------------------------------
 // Builtin: logstream
 // ---------------------------------------------------------------------------
+static bool parsePositiveSeconds(const char *s, double *out) {
+    if (!s || !*s) return false;
+    errno = 0;
+    char *end = NULL;
+    double v = strtod(s, &end);
+    if (errno != 0 || end == s || *end != '\0' || !isfinite(v) || v <= 0.0) {
+        return false;
+    }
+    *out = v;
+    return true;
+}
+
 static int cmdLogstream(int argc, char **argv) {
     uint32_t flags = 0;
+    double timeoutSec = 0.0;
     int firstFilter = 1;
     while (firstFilter < argc && argv[firstFilter][0] == '-') {
-        if (strcmp(argv[firstFilter], "-d") == 0 || strcmp(argv[firstFilter], "-a") == 0) {
+        const char *arg = argv[firstFilter];
+        if (strcmp(arg, "-d") == 0 || strcmp(arg, "-a") == 0) {
             flags = 0x100u | 0x20u; // OS_ACTIVITY_STREAM_INFO | OS_ACTIVITY_STREAM_DEBUG
             firstFilter++;
-        } else if (strcmp(argv[firstFilter], "--") == 0) {
+        } else if (strcmp(arg, "-t") == 0 || strcmp(arg, "--timeout") == 0) {
+            if (firstFilter + 1 >= argc || !parsePositiveSeconds(argv[firstFilter + 1], &timeoutSec)) {
+                fprintf(stderr, "logstream: invalid timeout '%s'\n",
+                        firstFilter + 1 < argc ? argv[firstFilter + 1] : "");
+                return 2;
+            }
+            firstFilter += 2;
+        } else if (strncmp(arg, "-t", 2) == 0 && arg[2] != '\0') {
+            if (!parsePositiveSeconds(arg + 2, &timeoutSec)) {
+                fprintf(stderr, "logstream: invalid timeout '%s'\n", arg + 2);
+                return 2;
+            }
+            firstFilter++;
+        } else if (strncmp(arg, "--timeout=", 10) == 0) {
+            if (!parsePositiveSeconds(arg + 10, &timeoutSec)) {
+                fprintf(stderr, "logstream: invalid timeout '%s'\n", arg + 10);
+                return 2;
+            }
+            firstFilter++;
+        } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
+            fprintf(stderr, "usage: logstream [-d] [-t seconds] [--] [filter...]\n");
+            return 0;
+        } else if (strcmp(arg, "--") == 0) {
             firstFilter++;
             break;
         } else {
@@ -268,6 +310,29 @@ static int cmdLogstream(int argc, char **argv) {
     }
     int filterCount = argc - firstFilter;
     char **filters = argv + firstFilter;
+
+    struct stat outSt;
+    bool outStatOk = (fstat(STDOUT_FILENO, &outSt) == 0);
+    if (!outStatOk) {
+        gShouldExit = 1;
+        gExitCode = 128 + SIGPIPE;
+        return gExitCode;
+    }
+    bool isPipeOrSock = S_ISFIFO(outSt.st_mode) || S_ISSOCK(outSt.st_mode);
+    bool isTty = (isatty(STDOUT_FILENO) == 1);
+    bool watchStdout = isPipeOrSock || isTty;
+    bool isRegFile = S_ISREG(outSt.st_mode);
+    pid_t origPpid = getppid();
+
+    if (watchStdout) {
+        struct pollfd pfd = { .fd = STDOUT_FILENO, .events = POLLHUP | POLLERR, .revents = 0 };
+        int pr = poll(&pfd, 1, 0);
+        if (pr > 0 && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL))) {
+            gShouldExit = 1;
+            gExitCode = 128 + SIGPIPE;
+            return gExitCode;
+        }
+    }
 
     void *ls = dlopen("/System/Library/PrivateFrameworks/LoggingSupport.framework/LoggingSupport", RTLD_NOW);
     if (!ls) {
@@ -284,13 +349,27 @@ static int cmdLogstream(int argc, char **argv) {
         return 1;
     }
 
-    gStopFlag = 0;
+    // Copy filter strings into ARC-owned NSData buffers so any late callback
+    // during teardown cannot read freed argv/token memory.
+    NSMutableArray<NSData *> *copiedFilters =
+        [NSMutableArray arrayWithCapacity:(NSUInteger)(filterCount > 0 ? filterCount : 0)];
+    for (int i = 0; i < filterCount; ++i) {
+        [copiedFilters addObject:[NSData dataWithBytes:filters[i] length:strlen(filters[i]) + 1]];
+    }
+    NSArray<NSData *> *filterList = [copiedFilters copy];
+
+    __atomic_store_n(&gStopFlag, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gStopSig, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gStreamError, 0, __ATOMIC_RELEASE);
+
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = onSignal;
-    struct sigaction oldInt, oldTerm, oldPipe;
+    sigemptyset(&sa.sa_mask);
+    struct sigaction oldInt, oldTerm, oldHup, oldPipe;
     sigaction(SIGINT, &sa, &oldInt);
     sigaction(SIGTERM, &sa, &oldTerm);
+    sigaction(SIGHUP, &sa, &oldHup);
     sigaction(SIGPIPE, &sa, &oldPipe);
 
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -298,8 +377,16 @@ static int cmdLogstream(int argc, char **argv) {
     clock_gettime(CLOCK_MONOTONIC, &t0);
 
     void *stream = forPid(-1, flags, ^bool(fx_stream_entry *entry, int error) {
-        if (gStopFlag) return false;
-        if (error || !entry) return true;
+        if (__atomic_load_n(&gStopFlag, __ATOMIC_ACQUIRE)) return false;
+        if (error != 0) {
+            if (!entry) {
+                __atomic_store_n(&gStreamError, error, __ATOMIC_RELEASE);
+                __atomic_store_n(&gStopFlag, 1, __ATOMIC_RELEASE);
+                return false;
+            }
+            return true;
+        }
+        if (!entry) return true;
         if (entry->type != 0x400 && entry->type != 0x480) return true;
         size_t msgOff = 0;
         const char *path = streamImagePath(entry, &msgOff);
@@ -311,41 +398,119 @@ static int cmdLogstream(int argc, char **argv) {
 
         bool match = (filterCount == 0);
         for (int i = 0; i < filterCount && !match; ++i) {
-            if (containsInsensitive(name, filters[i]) ||
-                containsInsensitive(path, filters[i]) ||
-                containsInsensitive(text, filters[i])) {
+            const char *flt = (const char *)filterList[i].bytes;
+            if (containsInsensitive(name, flt) ||
+                containsInsensitive(path, flt) ||
+                containsInsensitive(text, flt)) {
                 match = true;
             }
         }
+        bool stop = false;
         if (match) {
             struct timespec tn;
             clock_gettime(CLOCK_MONOTONIC, &tn);
             double dt = (double)(tn.tv_sec - t0.tv_sec) + (double)(tn.tv_nsec - t0.tv_nsec) / 1e9;
             if (fprintf(stdout, "%9.3f %s[%d] %s\n", dt, name, entry->pid, text) < 0 ||
-                fflush(stdout) != 0) {
-                gStopFlag = 1;
+                fflush(stdout) != 0 ||
+                ferror(stdout)) {
+                stop = true;
+                __atomic_store_n(&gStopFlag, 1, __ATOMIC_RELEASE);
             }
         }
         free(text);
-        return !gStopFlag;
+        return !stop && !__atomic_load_n(&gStopFlag, __ATOMIC_ACQUIRE);
     });
     if (!stream) {
         fprintf(stderr, "logstream: os_activity_stream_for_pid failed\n");
         sigaction(SIGINT, &oldInt, NULL);
         sigaction(SIGTERM, &oldTerm, NULL);
+        sigaction(SIGHUP, &oldHup, NULL);
         sigaction(SIGPIPE, &oldPipe, NULL);
         return 1;
     }
-    fprintf(stderr, "logstream: streaming (flags=0x%x, filters=%d)... Ctrl-C to stop\n", flags, filterCount);
+    if (timeoutSec > 0.0) {
+        fprintf(stderr, "logstream: streaming (flags=0x%x, filters=%d, timeout=%gs)... Ctrl-C to stop\n",
+                flags, filterCount, timeoutSec);
+    } else {
+        fprintf(stderr, "logstream: streaming (flags=0x%x, filters=%d)... Ctrl-C to stop\n",
+                flags, filterCount);
+    }
     fflush(stderr);
     resume(stream);
-    while (!gStopFlag) {
-        usleep(100000);
+
+    bool timedOut = false;
+    bool stdoutClosed = false;
+    bool orphaned = false;
+
+    while (!__atomic_load_n(&gStopFlag, __ATOMIC_ACQUIRE)) {
+        if (ferror(stdout)) {
+            stdoutClosed = true;
+            __atomic_store_n(&gStopFlag, 1, __ATOMIC_RELEASE);
+            break;
+        }
+        if (!isRegFile && origPpid > 1 && getppid() == 1) {
+            orphaned = true;
+            __atomic_store_n(&gStopFlag, 1, __ATOMIC_RELEASE);
+            break;
+        }
+        int waitMs = 100;
+        if (timeoutSec > 0.0) {
+            struct timespec tn;
+            clock_gettime(CLOCK_MONOTONIC, &tn);
+            double elapsed = (double)(tn.tv_sec - t0.tv_sec) + (double)(tn.tv_nsec - t0.tv_nsec) / 1e9;
+            double rem = timeoutSec - elapsed;
+            if (rem <= 0.0) {
+                timedOut = true;
+                __atomic_store_n(&gStopFlag, 1, __ATOMIC_RELEASE);
+                break;
+            }
+            int remMs = (int)(rem * 1000.0);
+            if (remMs < 1) remMs = 1;
+            if (remMs < waitMs) waitMs = remMs;
+        }
+        if (watchStdout) {
+            struct pollfd pfd = { .fd = STDOUT_FILENO, .events = POLLHUP | POLLERR, .revents = 0 };
+            int pr = poll(&pfd, 1, waitMs);
+            if (pr > 0 && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL))) {
+                stdoutClosed = true;
+                __atomic_store_n(&gStopFlag, 1, __ATOMIC_RELEASE);
+                break;
+            }
+            if (pr < 0 && errno != EINTR) {
+                stdoutClosed = true;
+                __atomic_store_n(&gStopFlag, 1, __ATOMIC_RELEASE);
+                break;
+            }
+        } else {
+            poll(NULL, 0, waitMs);
+        }
     }
+
+    if (ferror(stdout)) stdoutClosed = true;
     if (cancel) cancel(stream);
     sigaction(SIGINT, &oldInt, NULL);
     sigaction(SIGTERM, &oldTerm, NULL);
+    sigaction(SIGHUP, &oldHup, NULL);
     sigaction(SIGPIPE, &oldPipe, NULL);
+
+    sig_atomic_t stopSig = __atomic_load_n(&gStopSig, __ATOMIC_ACQUIRE);
+    sig_atomic_t streamErr = __atomic_load_n(&gStreamError, __ATOMIC_ACQUIRE);
+
+    if (stopSig == SIGPIPE || stdoutClosed) {
+        gShouldExit = 1;
+        gExitCode = 128 + SIGPIPE;
+        return gExitCode;
+    }
+    if (stopSig == SIGHUP || orphaned) {
+        gShouldExit = 1;
+        gExitCode = 128 + SIGHUP;
+        return gExitCode;
+    }
+    if (streamErr != 0 && !timedOut) {
+        fprintf(stderr, "logstream: stream ended with error %d (%s)\n",
+                (int)streamErr, strerror((int)streamErr));
+        return 1;
+    }
     return 0;
 }
 
@@ -380,6 +545,8 @@ static int cmdPs(int argc, char **argv) {
     qsort(procs, count, sizeof(struct kinfo_proc), cmpKinfoPid);
 
     fx_proc_pidinfo_fn pidinfoFn = (fx_proc_pidinfo_fn)dlsym(RTLD_DEFAULT, "proc_pidinfo");
+    mach_timebase_info_data_t tb = {0, 0};
+    mach_timebase_info(&tb);
     printf("%6s %6s %4s %7s %9s %s\n", "PID", "PPID", "THR", "RSS_MB", "CPU_MS", "NAME");
     for (size_t i = 0; i < count; ++i) {
         pid_t pid = procs[i].kp_proc.p_pid;
@@ -394,8 +561,14 @@ static int cmdPs(int argc, char **argv) {
             if (got == (int)sizeof(ti)) {
                 thr = ti.pti_threadnum;
                 rssMb = (double)ti.pti_resident_size / (1024.0 * 1024.0);
-                // On Darwin arm64, mach_timebase is 24MHz on fuxi (or queried via proc; ns fallback).
-                cpuMs = (ti.pti_total_user + ti.pti_total_system) / 1000000ULL;
+                // proc_taskinfo reports Mach absolute time ticks; convert to milliseconds
+                // via mach_timebase_info (e.g. 24 MHz => 125/3 ns/tick, 19.2 MHz => 625/12 ns/tick).
+                uint64_t totalMach = ti.pti_total_user + ti.pti_total_system;
+                if (tb.denom > 0) {
+                    cpuMs = (uint64_t)(((__uint128_t)totalMach * tb.numer) / tb.denom / 1000000ULL);
+                } else {
+                    cpuMs = totalMach / 1000000ULL;
+                }
             }
         }
         char comm[sizeof(procs[i].kp_proc.p_comm) + 1];
@@ -479,7 +652,7 @@ static int cmdSysctl(int argc, char **argv) {
 // ---------------------------------------------------------------------------
 static void ioregWalk(const fx_iokit_api *io, fx_io_registry_entry_t entry, const char *plane,
                       const char *filter, bool showProps, int depth) {
-    if (depth > 32) return;
+    if (depth > 32 || ferror(stdout)) return;
     char name[128] = {0};
     char cls[128] = {0};
     io->GetName(entry, name);
@@ -766,7 +939,10 @@ static int cmdCat(int argc, char **argv) {
     char buf[16384];
     if (argc < 2) {
         size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), stdin)) > 0) fwrite(buf, 1, n, stdout);
+        while ((n = fread(buf, 1, sizeof(buf), stdin)) > 0) {
+            fwrite(buf, 1, n, stdout);
+            if (ferror(stdout)) return 1;
+        }
         return 0;
     }
     int rc = 0;
@@ -778,8 +954,12 @@ static int cmdCat(int argc, char **argv) {
             continue;
         }
         size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) fwrite(buf, 1, n, stdout);
+        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+            fwrite(buf, 1, n, stdout);
+            if (ferror(stdout)) { rc = 1; break; }
+        }
         if (f != stdin) fclose(f);
+        if (ferror(stdout)) break;
     }
     return rc;
 }
@@ -809,9 +989,11 @@ static int cmdHead(int argc, char **argv) {
         ssize_t len;
         while (seen < n && (len = getline(&line, &cap, f)) > 0) {
             fwrite(line, 1, (size_t)len, stdout);
+            if (ferror(stdout)) { rc = 1; break; }
             seen++;
         }
         if (f != stdin) fclose(f);
+        if (ferror(stdout)) break;
     }
     free(line);
     return rc;
@@ -854,11 +1036,12 @@ static int cmdTail(int argc, char **argv) {
         for (size_t j = 0; j < count; ++j) {
             size_t slot = (start + j) % (size_t)n;
             if (ring[slot]) {
-                fputs(ring[slot], stdout);
+                if (!ferror(stdout)) fputs(ring[slot], stdout);
                 free(ring[slot]);
                 ring[slot] = NULL;
             }
         }
+        if (ferror(stdout)) { rc = 1; break; }
     }
     free(ring);
     return rc;
@@ -902,20 +1085,22 @@ static int cmdGrep(int argc, char **argv) {
                 if (files > 1) printf("%s:", fname);
                 if (showLineNum) printf("%zu:", lno);
                 fwrite(line, 1, (size_t)len, stdout);
+                if (ferror(stdout)) break;
             }
         }
         if (f != stdin) fclose(f);
+        if (ferror(stdout)) break;
     }
     free(line);
     return matches > 0 ? 0 : 1;
 }
 
 static void findWalk(const char *dir, const char *substr, int depth) {
-    if (depth > 32) return;
+    if (depth > 32 || ferror(stdout)) return;
     DIR *d = opendir(dir);
     if (!d) return;
     struct dirent *de;
-    while ((de = readdir(d)) != NULL) {
+    while ((de = readdir(d)) != NULL && !ferror(stdout)) {
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
         char full[PATH_MAX];
         if (strcmp(dir, "/") == 0) snprintf(full, sizeof(full), "/%s", de->d_name);
@@ -1131,6 +1316,7 @@ static int cmdHexdump(int argc, char **argv) {
             putchar((buf[i] >= 0x20 && buf[i] <= 0x7e) ? buf[i] : '.');
         }
         puts("|");
+        if (ferror(stdout)) break;
         done += (unsigned long long)n;
     }
     close(fd);
