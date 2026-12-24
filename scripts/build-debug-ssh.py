@@ -79,9 +79,9 @@ LOCALOPTIONS_H = """\
 
 #define DROPBEAR_DELAY_HOSTKEY 1
 #define DROPBEAR_PIDFILE "/private/var/run/dropbear.pid"
-#define ED25519_PRIV_FILENAME "/private/var/ngpu/etc/dropbear/dropbear_ed25519_host_key"
-#define ECDSA_PRIV_FILENAME "/private/var/ngpu/etc/dropbear/dropbear_ecdsa_host_key"
-#define RSA_PRIV_FILENAME "/private/var/ngpu/etc/dropbear/dropbear_rsa_host_key"
+#define ED25519_PRIV_FILENAME "/private/var/db/dropbear/dropbear_ed25519_host_key"
+#define ECDSA_PRIV_FILENAME "/private/var/db/dropbear/dropbear_ecdsa_host_key"
+#define RSA_PRIV_FILENAME "/private/var/db/dropbear/dropbear_rsa_host_key"
 
 #define DEFAULT_PATH "/usr/libexec:/usr/bin:/bin:/usr/sbin:/sbin"
 #define DEFAULT_ROOT_PATH "/usr/libexec:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -467,14 +467,17 @@ def main() -> None:
         'Label': 'org.unixnu.fuxi.dropbear',
         'ProgramArguments': [
             '/usr/libexec/dropbear',
-            '-F', '-E', '-R',
+            '-F', '-R',
             '-p', '22',
-            '-r', '/private/var/ngpu/etc/dropbear/dropbear_ed25519_host_key',
+            '-P', '/private/var/run/dropbear.pid',
         ],
         'RunAtLoad': True,
         'KeepAlive': True,
         'ThrottleInterval': 5,
         'UserName': 'root',
+        'ProcessType': 'Interactive',
+        'StandardOutPath': '/private/var/tmp/dropbear.log',
+        'StandardErrorPath': '/private/var/tmp/dropbear.log',
     }
     (daemons_dir / 'org.unixnu.fuxi.dropbear.plist').write_bytes(plistlib.dumps(job))
 
