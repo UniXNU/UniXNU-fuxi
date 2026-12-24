@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /* Shared refcounted SM8550 MMCX/MXC/MM1 RPMh rail controller for VideoProbe (QcomIris) and FuxiCamera.
- * Raises mxc.lvl=NOM, mmcx.lvl=NOM, MM1=1 on 0 -> 1 client transition and drops MM1=0, mmcx.lvl=0,
- * mxc.lvl=0 in reverse power-down order on 1 -> 0 transition, serialized under AppsSmmuLock on TCS 2. */
+ * Raises mxc.lvl=NOM, mmcx.lvl=NOM, MM1=1 on 0 -> 1 client transition. On 1 -> 0 client transition,
+ * ONLY gates off MM1=0 and NEVER lowers mmcx.lvl or mxc.lvl because on SM8550
+ * disp_cc_mdss_core_gdsc (DPU9 + DSI0) is supplied by pm_v6e_s1_level (mmcx.lvl / mxc.lvl).
+ * Matches UniXNU-sheng/package/VideoProbe.cpp ("the votes are never lowered").
+ * Serialized under AppsSmmuLock on TCS 2. */
 #include <IOKit/IOLib.h>
 #include <IOKit/IODeviceMemory.h>
 #include <sys/errno.h>
@@ -147,10 +150,10 @@ extern "C" void fuxi_mm_rail_put(uint32_t client_bit) {
     }
     bool ok = false;
     if (gMm.initialized) {
-        const bool mm1Off = sendActiveOneLocked(gMm.mm1Addr, fuxi_mm_rail_bcm_cmd(0u));
-        const bool mmcxOff = sendActiveOneLocked(gMm.mmcxAddr, 0u);
-        const bool mxcOff = sendActiveOneLocked(gMm.mxcAddr, 0u);
-        ok = mm1Off && mmcxOff && mxcOff;
+        // NEVER send mmcx.lvl=0 or mxc.lvl=0: on SM8550 disp_cc_mdss_core_gdsc (DPU9 + DSI0) is
+        // supplied by pm_v6e_s1_level (mmcx.lvl / mxc.lvl), so lowering them collapses the live
+        // display. Matches UniXNU-sheng/package/VideoProbe.cpp; only gate off the MM1 bus clock.
+        ok = sendActiveOneLocked(gMm.mm1Addr, fuxi_mm_rail_bcm_cmd(0u));
     }
     fuxi_mm_rail_commit_put(&gMm.state, client_bit, ok ? 1 : 0);
 }

@@ -18,6 +18,7 @@ enum {
     FUXI_MM_RAIL_MMCX     = 1u << 0,
     FUXI_MM_RAIL_MXC      = 1u << 1,
     FUXI_MM_RAIL_MM1      = 1u << 2,
+    FUXI_MM_RAIL_DISPLAY_RETAINED = FUXI_MM_RAIL_MMCX | FUXI_MM_RAIL_MXC,
     FUXI_MM_RAIL_ALL      = FUXI_MM_RAIL_MMCX | FUXI_MM_RAIL_MXC | FUXI_MM_RAIL_MM1
 };
 
@@ -75,8 +76,9 @@ static inline void fuxi_mm_rail_commit_get(FuxiMmRailState *st, uint32_t client_
 /* Plan a client put():
  *   returns -1 if client_bit is invalid
  *   returns  0 if no hardware RPMh transaction is needed (not held or another client still active)
- *   returns  1 if hardware power-off (1 -> 0 transition) must be performed, then commit via
- *              fuxi_mm_rail_commit_put(st, client_bit, hw_ok) */
+ *   returns  1 if hardware MM1 gate-off (1 -> 0 transition) must be performed, then commit via
+ *              fuxi_mm_rail_commit_put(st, client_bit, hw_ok)
+ *   MMCX/MXC remain retained (FUXI_MM_RAIL_DISPLAY_RETAINED) to keep MDSS/DSI0 alive. */
 static inline int fuxi_mm_rail_plan_put(FuxiMmRailState *st, uint32_t client_bit)
 {
     if (!st || !fuxi_mm_client_bit_valid(client_bit)) return -1;
@@ -94,7 +96,7 @@ static inline void fuxi_mm_rail_commit_put(FuxiMmRailState *st, uint32_t client_
     if (!st || !fuxi_mm_client_bit_valid(client_bit)) return;
     st->clients_mask &= ~client_bit;
     if (hw_ok) {
-        st->active_mask = 0u;
+        st->active_mask = FUXI_MM_RAIL_DISPLAY_RETAINED;
         st->off_count++;
     } else {
         st->errors++;
