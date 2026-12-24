@@ -110,6 +110,7 @@ extern "C" volatile int native_vtpv_stats[4] __attribute__((weak_import));
 extern "C" volatile int32_t native_video_alloc[5] __attribute__((weak_import));
 extern "C" char native_video_fw_error[6][200] __attribute__((weak_import));
 extern "C" volatile int32_t native_camera_stats[16] __attribute__((weak_import));
+extern "C" volatile int32_t native_h16_stats[16] __attribute__((weak_import));
 extern "C" volatile uint32_t native_uvc_stats[8] __attribute__((weak_import));
 extern "C" volatile int32_t native_flash_stats[10] __attribute__((weak_import));
 extern "C" volatile int32_t native_audio_stats[16] __attribute__((weak_import));
@@ -822,6 +823,18 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                        &native_flash_stats ? (int)native_flash_stats[5] : 0,
                        &native_flash_stats ? (int)(native_flash_stats[6] / 1000) : 0,
                        &native_flash_stats ? (unsigned)native_flash_stats[9] : 0u);
+            }
+            if (&native_h16_stats) {
+                printf("[fuxi-h16 t=%us] st=%d plat=%#x open=%d pwr=%d ext=%d(last=%d) cmd=%d(op=%#x) buf=%d/%d run=%d/%d map=%d strb=%d m=%#x sr=%d\n",
+                       sec,
+                       (int)native_h16_stats[0], (unsigned)native_h16_stats[1],
+                       (int)native_h16_stats[2], (int)native_h16_stats[3],
+                       (int)native_h16_stats[4], (int)native_h16_stats[13],
+                       (int)native_h16_stats[5], (unsigned)native_h16_stats[12],
+                       (int)native_h16_stats[6], (int)native_h16_stats[7],
+                       (int)native_h16_stats[8], (int)native_h16_stats[9],
+                       (int)native_h16_stats[10], (int)native_h16_stats[11],
+                       (unsigned)native_h16_stats[14], (int)native_h16_stats[15]);
             }
         }
         IOSleep(interval * 1000u);

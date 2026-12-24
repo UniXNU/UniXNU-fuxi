@@ -4,17 +4,22 @@
  *
  * Enabled by default (cam=1; pass cam=0 to disable). Runs asynchronously so boot is never blocked,
  * probes all 4 physical sensors (IMX800 rear wide, OV13B10 rear ultrawide, S5K3K1 rear 3.2x tele,
- * OV32C front) plus factory EEPROM/VCM/OIS in kernel space, publishes verified camera-rear and
- * camera-front presence flags on IODeviceTree:/arm-io/isp for MobileGestalt, and exposes them via
- * the pure-kernel Virtual UVC 1.1 host controller (FuxiVirtualUvc.cpp).
+ * OV32C front) plus factory EEPROM/VCM/OIS in kernel space, publishes the V57AP-aligned
+ * IODeviceTree:/arm-io/isp nub for MobileGestalt and AppleH16CamIn, and registers the pure-kernel
+ * AppleH16CamIn / AppleH16CamInUserClient bridge (FuxiAppleH16CamIn.cpp). Virtual UVC stays
+ * opt-in via cam-uvc=1.
  */
 #include <IOKit/IOLib.h>
 #include <IOKit/IODeviceTreeSupport.h>
+#include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IORegistryEntry.h>
+#include <IOKit/IOService.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSDictionary.h>
 #include <kern/thread.h>
 #include <pexpert/pexpert.h>
+#include "FuxiAppleH16Abi.h"
+#include "FuxiAppleH16CamIn.h"
 #include "QcomCameraDarwin.h"
 
 extern "C" void fuxi_uvc_start(void) __attribute__((weak_import));
@@ -31,29 +36,55 @@ void publishIspPresenceNode(const QcomCameraInfo &info)
     if (!armIo) return;
 
     IORegistryEntry *isp = IORegistryEntry::fromPath("/arm-io/isp", gIODTPlane);
-    bool created = false;
     if (!isp) {
-        OSDictionary *dict = OSDictionary::withCapacity(4);
-        if (dict) {
-            isp = new IORegistryEntry;
-            if (isp && isp->init(dict)) {
-                isp->setName("isp", gIODTPlane);
-                if (isp->attachToParent(armIo, gIODTPlane)) {
-                    created = true;
-                } else {
-                    isp->release();
-                    isp = nullptr;
-                }
-            } else if (isp) {
-                isp->release();
-                isp = nullptr;
+        IOService *nub = new IOService;
+        OSDictionary *dict = OSDictionary::withCapacity(8);
+        if (nub && dict && nub->init(dict)) {
+            nub->setName("isp");
+            nub->setName("isp", gIODTPlane);
+            IOService *platform = IOService::getPlatform();
+            if (platform) {
+                (void)nub->attach(platform);
+                (void)nub->start(platform);
             }
-            dict->release();
+            if (nub->attachToParent(armIo, gIODTPlane)) {
+                isp = nub;
+            } else {
+                nub->release();
+            }
+        } else if (nub) {
+            nub->release();
         }
+        if (dict) dict->release();
     }
 
     if (isp) {
         const uint32_t one = 1u;
+        unsigned plat = FUXI_H16_PLATFORM_V57;
+        if (!PE_parse_boot_argn("h16-plat", &plat, sizeof(plat))) {
+            (void)PE_parse_boot_argn("camPlatform", &plat, sizeof(plat));
+        }
+        const uint32_t sensorType = static_cast<uint32_t>(plat);
+        static const char kCompat[] = "isp,isp-generic-ex\0isp,s5l8960x";
+        static const char kDevType[] = "isp";
+        static const char kRole[] = "ISP";
+
+        if (OSData *d = OSData::withBytes(kCompat, sizeof(kCompat))) {
+            isp->setProperty("compatible", d);
+            d->release();
+        }
+        if (OSData *d = OSData::withBytes(kDevType, sizeof(kDevType))) {
+            isp->setProperty("device_type", d);
+            d->release();
+        }
+        if (OSData *d = OSData::withBytes(kRole, sizeof(kRole))) {
+            isp->setProperty("role", d);
+            d->release();
+        }
+        if (OSData *d = OSData::withBytes(&sensorType, sizeof(sensorType))) {
+            isp->setProperty("sensor-type", d);
+            d->release();
+        }
         if (hasRear) {
             if (OSData *d = OSData::withBytes(&one, sizeof(one))) {
                 isp->setProperty("camera-rear", d);
@@ -66,8 +97,7 @@ void publishIspPresenceNode(const QcomCameraInfo &info)
                 d->release();
             }
         }
-        if (!created) isp->release();
-        else isp->release();
+        isp->release();
     }
     armIo->release();
 }
@@ -75,8 +105,13 @@ void publishIspPresenceNode(const QcomCameraInfo &info)
 void cameraWorker(void *, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "fuxi-camera");
-    /* Allow QcomDwc3 / IOUSBHostFamily initial load to settle before attaching Virtual UVC. */
-    IOSleep(4500);
+    unsigned uvcEnabled = 0;
+    PE_parse_boot_argn("cam-uvc", &uvcEnabled, sizeof(uvcEnabled));
+    unsigned h16Enabled = 1;
+    PE_parse_boot_argn("cam-h16", &h16Enabled, sizeof(h16Enabled));
+
+    /* Let platform / IOSurfaceRoot settle before registering AppleH16CamIn (longer only if Virtual UVC enabled). */
+    IOSleep(uvcEnabled ? 4500u : 1500u);
     const int rc = qcom_camera_probe();
     QcomCameraInfo info{};
     qcom_camera_get_info(&info);
@@ -88,7 +123,10 @@ void cameraWorker(void *, wait_result_t)
           info.front_probed, info.front_chip_id);
     if (rc == 0) {
         publishIspPresenceNode(info);
-        if (&fuxi_uvc_start) {
+        if (h16Enabled) {
+            fuxi_apple_h16_camin_start();
+        }
+        if (uvcEnabled && &fuxi_uvc_start) {
             fuxi_uvc_start();
         }
     }

@@ -284,6 +284,7 @@ def main():
         (flash_dir / 'FuxiFlashProbe.cpp', 'drivers/QcomPmicFlash'),
         (qsh_dir / 'QcomQshHidService.cpp', 'drivers/QcomQshSensors'),
         (cam_dir / 'kernel/QcomCameraDarwin.cpp', 'drivers/FuxiCamera'),
+        (cam_dir / 'kernel/FuxiAppleH16CamIn.cpp', 'drivers/FuxiCamera'),
         (sdx70_dir / 'transport/QcomSdx70Mpss.cpp', 'drivers/QcomSdx70Baseband'),
         (auth_dir / 'kernel-pager/FairPlayPager.c', 'drivers/AppleAuthStore'),
         (iris_dir / 'include/QcomIrisDevice.h', 'drivers/QcomIris'),
@@ -503,8 +504,16 @@ def main():
     cam_inc = ['-I', pkg, '-I', cam_dir / 'include', '-I', cam_dir / 'kernel', '-Wno-error', '-w']
     compile_from_record(cxx_rec, cam_dir / 'kernel/QcomCameraDarwin.cpp', cam_out / 'QcomCameraDarwin.o',
                         extra=cam_inc, is_cpp=True)
+    compile_from_record(cxx_rec, cam_dir / 'kernel/FuxiAppleH16CamIn.cpp', cam_out / 'FuxiAppleH16CamIn.o',
+                        extra=cam_inc, is_cpp=True)
+    strip_mod_init(llvm, cam_out / 'FuxiAppleH16CamIn.o', cam_out / 'FuxiAppleH16CamIn.late.o',
+                   'FuxiAppleH16CamIn.cpp')
     compile_from_record(cxx_rec, pkg / 'CameraProbe.cpp', cam_out / 'CameraProbe.o', extra=cam_inc, is_cpp=True)
-    cam_objects += [cam_out / 'QcomCameraDarwin.o', cam_out / 'CameraProbe.o']
+    cam_objects += [
+        cam_out / 'QcomCameraDarwin.o',
+        cam_out / 'FuxiAppleH16CamIn.late.o',
+        cam_out / 'CameraProbe.o',
+    ]
     uvc_spec = importlib.util.spec_from_file_location('build_fuxi_uvc', DEVICE / 'scripts/build-fuxi-uvc.py')
     uvc_mod = importlib.util.module_from_spec(uvc_spec)
     uvc_spec.loader.exec_module(uvc_mod)

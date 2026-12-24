@@ -1563,7 +1563,8 @@
   "_native_legacy_vsync_notify": "0xfffffe000a190d94",
   "_native_legacy_set_refresh_properties": "0xfffffe000a194f68",
   "_native_legacy_surface_create": "0xfffffe000a3444c8",
-  "_native_legacy_surface_allocate": "0xfffffe000a32eec4"
+  "_native_legacy_surface_allocate": "0xfffffe000a32eec4",
+  "_native_legacy_surface_lookup": "0xfffffe000a344130"
  },
  "checks": [
   [
@@ -1597,6 +1598,10 @@
   [
    "0xfffffe000a32eec4",
    "5f2403d57f2303d5ff8302d1"
+  ],
+  [
+   "0xfffffe000a344130",
+   "5f2403d57f2303d5f657bda9"
   ],
   [
    "0xfffffe000a187abc",
