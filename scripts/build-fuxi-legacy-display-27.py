@@ -374,14 +374,9 @@ extern "C" uint32_t sheng_backlight_lpm_scale(uint32_t level) {{
     const uint32_t scaled = (level * 4u + 2u) / 5u;
     return scaled ? scaled : 1u;
 }}
-// Safe zero/null fallbacks for optional planar IOSurface/attribute shims not yet bound in V57AP fixture;
-// 4-layer RGB/UBWC/10-bit/FP16 direct scanout runs natively and planar YUV falls back cleanly to GPU.
-extern "C" uint64_t native_legacy_surface_plane_offset(OSObject *, uint32_t) {{return 0;}}
-extern "C" uint64_t native_legacy_surface_plane_stride(OSObject *, uint32_t) {{return 0;}}
-extern "C" uint64_t native_legacy_surface_plane_width(OSObject *, uint32_t) {{return 0;}}
-extern "C" uint64_t native_legacy_surface_plane_height(OSObject *, uint32_t) {{return 0;}}
-extern "C" uint64_t native_legacy_surface_plane_element(OSObject *, uint32_t) {{return 0;}}
-extern "C" uint64_t native_legacy_surface_plane_size(OSObject *, uint32_t) {{return 0;}}
+// Planar IOSurface getters (_native_legacy_surface_plane_*) are bound to real V57AP IOSurface
+// symbols via legacy-display-24A446-v57ap.json for DPU 9.0 VIG0 + CSC10 YUV direct scanout.
+// Keep native_legacy_surface_copy_value returning nullptr (matrixSeed==transferSeed==0, safe 601/709 default).
 extern "C" OSObject *native_legacy_surface_copy_value(OSObject *, const char *, uint32_t *) {{return nullptr;}}
 extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_t width,uint32_t height) {{
     if(!root || !width || !height || width>16384 || height>16384)return nullptr;
