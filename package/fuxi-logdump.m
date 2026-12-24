@@ -43,7 +43,7 @@ static const char *const kDefaultProcesses[] = {
     "Journal", "Podcasts", "MobileStore", "Freeform", "Translate", "translationd", "mobileassetd",
     "Setup", "budd", "mobileactivationd", "purplebuddy",
     "akd", "Preferences", "accountsd", "appleaccountd", "familycircled", "Family", "cdpd",
-    "amsaccountsd", "adid", "absd", "unixnu-anisetted", "unixnu-sapd", "fuxi-cellular", "CommCenter", "installd", "fairplayd.H2",
+    "amsaccountsd", "adid", "absd", "unixnu-anisetted", "unixnu-sapd", "fuxi-cellular", "CommCenter", "abm-helper", "installd", "fairplayd.H2",
     "locationd", "Measure", "GeneralMapsWidget", "Maps",
     "wifid", "wifip2pd", "rapportd", "PerfPowerServices", "powerd", "bluetoothd", "sharingd",
     "NativeAdrenoMetal",
@@ -155,6 +155,7 @@ static bool urgent(const char *text)
         "AutoJoin", "autojoin", "auto-join", "Auto-Join", "KnownNetwork", "WiFiAutoJoin", "FirstAutoJoin",
         "AppleSmartBattery", "BatteryHealth", "PLBatteryAgent", "AirPods",
         "awdl0", "AWDL", "AirDrop", "wifip2pd",
+        "ABM", "Baseband", "BBUpdater", "Mav25", "bootstage", "pbl", "qmux",
     };
     for (unsigned i = 0; i < sizeof words / sizeof words[0]; ++i) if (strstr(text, words[i])) return true;
     return false;
