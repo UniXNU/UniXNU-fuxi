@@ -137,7 +137,14 @@ extern "C" void fuxi_mm_rail_put(uint32_t client_bit) {
     AppsSmmuLock guard;
     if (!guard.ready()) return;
     const int plan = fuxi_mm_rail_plan_put(&gMm.state, client_bit);
-    if (plan <= 0) return;
+    if (plan < 0) return;
+    if (plan == 0) {
+        // If Camera idle collapse cleared MM1 while VideoProbe still holds rails, keep MM1 asserted.
+        if (client_bit == FUXI_MM_CLIENT_CAMERA && gMm.state.clients_mask != 0u && gMm.initialized) {
+            (void)sendActiveOneLocked(gMm.mm1Addr, fuxi_mm_rail_bcm_cmd(1u));
+        }
+        return;
+    }
     bool ok = false;
     if (gMm.initialized) {
         const bool mm1Off = sendActiveOneLocked(gMm.mm1Addr, fuxi_mm_rail_bcm_cmd(0u));

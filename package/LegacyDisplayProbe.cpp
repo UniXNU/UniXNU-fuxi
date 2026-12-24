@@ -138,6 +138,8 @@ extern "C" volatile int native_vtpv_stats[4] __attribute__((weak_import));
 extern "C" volatile int32_t native_video_alloc[5] __attribute__((weak_import));
 extern "C" char native_video_fw_error[6][200] __attribute__((weak_import));
 extern "C" volatile int32_t native_camera_stats[16] __attribute__((weak_import));
+extern "C" volatile int32_t native_camera_hw_stats[12] __attribute__((weak_import));
+extern "C" volatile int32_t native_cam_pil_stats[8] __attribute__((weak_import));
 extern "C" volatile int32_t native_h16_stats[16] __attribute__((weak_import));
 struct FuxiH16DiagEntryMirror {
     uint32_t seq;
@@ -976,6 +978,27 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                        &native_flash_stats ? (int)native_flash_stats[5] : 0,
                        &native_flash_stats ? (int)(native_flash_stats[6] / 1000) : 0,
                        &native_flash_stats ? (unsigned)native_flash_stats[9] : 0u);
+                if (&native_camera_hw_stats || &native_cam_pil_stats) {
+                    printf("[fuxi-cam-hw t=%us] hw=%d smmu=%d icp=%d cdm=%d ife=%d ipe=%d bps=%d zc=%d drop=%d afd=%dHz ois=%d eis=%d pil=%d(rc=%d,x0=%d,x1=%#x,n=%d)\n",
+                           sec,
+                           &native_camera_hw_stats ? (int)native_camera_hw_stats[0] : 0,
+                           &native_camera_hw_stats ? (int)native_camera_hw_stats[1] : 0,
+                           &native_camera_hw_stats ? (int)native_camera_hw_stats[2] : 0,
+                           &native_camera_hw_stats ? (int)native_camera_hw_stats[3] : 0,
+                           &native_camera_hw_stats ? (int)native_camera_hw_stats[4] : 0,
+                           &native_camera_hw_stats ? (int)native_camera_hw_stats[5] : 0,
+                           &native_camera_hw_stats ? (int)native_camera_hw_stats[6] : 0,
+                           &native_camera_hw_stats ? (int)native_camera_hw_stats[7] : 0,
+                           &native_camera_hw_stats ? (int)native_camera_hw_stats[8] : 0,
+                           &native_camera_hw_stats ? (int)native_camera_hw_stats[9] : 0,
+                           &native_camera_hw_stats ? (int)native_camera_hw_stats[10] : 0,
+                           &native_camera_hw_stats ? (int)native_camera_hw_stats[11] : 0,
+                           &native_cam_pil_stats ? (int)native_cam_pil_stats[0] : -1,
+                           &native_cam_pil_stats ? (int)native_cam_pil_stats[1] : 0,
+                           &native_cam_pil_stats ? (int)native_cam_pil_stats[2] : 0,
+                           &native_cam_pil_stats ? (unsigned)native_cam_pil_stats[3] : 0u,
+                           &native_cam_pil_stats ? (int)native_cam_pil_stats[5] : 0);
+                }
             }
             if (&native_h16_stats) {
                 printf("[fuxi-h16 t=%us] st=%d plat=%#x open=%d pwr=%d ext=%d(last=%d) cmd=%d(op=%#x) buf=%d/%d run=%d/%d map=%d strb=%d m=%#x sr=%d\n",
