@@ -806,6 +806,7 @@ void stopInput() {
 void captured(const ArAnswer &a, uint64_t rxHost) {
     uint32_t slot = 0;
     const int res = fuxi_cap_complete(&gAudio.capStream, &a, &slot);
+    native_mic_capture[6] = (int32_t)gAudio.capStream.rejected;
     if (res == 0) return;
     gAudio.capInFlight = gAudio.capStream.pending;
     if (res < 0) {

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "FuxiAudioCapture.h"
+#include "ShengGpr.h"
 
 #define BASE_ADDR 0x1d0008000ULL
 #define SLOT_BYTES (FUXI_CAP_PERIOD_FRAMES * 2u)
@@ -204,12 +205,68 @@ static void test_peak_i16(void)
     assert(fuxi_cap_peak_i16(s3, 2u) == 0x7fff);
 }
 
+static void test_ar_parse_read_done_timestamp_not_offset(void)
+{
+    /* Regression test for fx_t22 silent mic: RD_SH_MEM_EP_DATA_BUFFER_DONE_V2 carries
+     * timestamp_lsw/msw at payload +20/+24, NOT a byte offset into the capture buffer. */
+    uint8_t payload[28];
+    memset(payload, 0, sizeof payload);
+    const uint64_t addr = BASE_ADDR + 2u * SLOT_BYTES;
+    const uint32_t words[7] = {
+        0u,                                 /* status = 0 */
+        (uint32_t)(addr & 0xffffffffu),     /* buf_addr_lsw */
+        (uint32_t)(addr >> 32),             /* buf_addr_msw */
+        MAP_HANDLE,                         /* mem_map_handle */
+        SLOT_BYTES,                         /* data_size = 960 */
+        0x12345678u,                        /* timestamp_lsw (must NOT become a.offset!) */
+        0x0000001bu,                        /* timestamp_msw */
+    };
+    for (unsigned i = 0; i < 7u; ++i) {
+        payload[i * 4u + 0u] = (uint8_t)(words[i] & 0xffu);
+        payload[i * 4u + 1u] = (uint8_t)((words[i] >> 8) & 0xffu);
+        payload[i * 4u + 2u] = (uint8_t)((words[i] >> 16) & 0xffu);
+        payload[i * 4u + 3u] = (uint8_t)((words[i] >> 24) & 0xffu);
+    }
+    uint8_t wire[128];
+    GprPacket pkt;
+    memset(&pkt, 0, sizeof pkt);
+    pkt.src_domain = GPR_DOMAIN_ADSP;
+    pkt.dst_domain = GPR_DOMAIN_APPS;
+    pkt.src_port = AR_IID_CAP_SHMEM;
+    pkt.dst_port = 0x2001u;
+    pkt.token = 777u;
+    pkt.opcode = AR_OP_READ_DONE;
+    const uint32_t wire_len = gpr_encode(wire, sizeof wire, &pkt, payload, sizeof payload);
+    assert(wire_len > 0u);
+
+    ArAnswer a;
+    memset(&a, 0, sizeof a);
+    assert(ar_parse(wire, wire_len, &a) == ArReadDone);
+    assert(a.offset == 0u);
+    assert(a.data_bytes == SLOT_BYTES);
+    assert(a.handle == MAP_HANDLE);
+    assert(a.address == addr);
+
+    FuxiCapStream s;
+    memset(&s, 0, sizeof s);
+    assert(fuxi_cap_begin(&s, BASE_ADDR, SLOT_BYTES, FUXI_CAP_SLOTS, MAP_HANDLE, AR_IID_CAP_SHMEM) == 1);
+    uint32_t s0 = 0, s1 = 0, s2 = 0;
+    assert(fuxi_cap_reserve(&s, 775u, &s0) == 1 && s0 == 0u);
+    assert(fuxi_cap_reserve(&s, 776u, &s1) == 1 && s1 == 1u);
+    assert(fuxi_cap_reserve(&s, 777u, &s2) == 1 && s2 == 2u);
+    uint32_t out_slot = 99u;
+    assert(fuxi_cap_complete(&s, &a, &out_slot) == 1);
+    assert(out_slot == 2u);
+    assert(s.rejected == 0u);
+}
+
 int main(void)
 {
     test_constants();
     test_token_and_slot_validation();
     test_drift_resync_and_zeroing();
     test_peak_i16();
+    test_ar_parse_read_done_timestamp_not_offset();
     printf("fuxi_audio_capture_host: PASS\n");
     return 0;
 }
