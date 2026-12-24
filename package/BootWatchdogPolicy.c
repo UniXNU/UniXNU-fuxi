@@ -31,15 +31,21 @@ static const char policy_tail[] __attribute__((section("__DATA_CONST,__const")))
 // com.apple.accountsd, com.apple.appleaccountd, com.apple.SecureBackupDaemon, or
 // com.apple.ProtectedCloudKeySyncing — fuxi has active pure-kernel camera, SDX70 CommCenter,
 // GNSS locationd, AppleAuthStore auth/iCloud/APNS, and native battery/thermal reporting.
+// Always-disabled daemons whose Apple hardware (SEP FairPlay, U2/Rose UWB, macOS FSKit) does not
+// exist on SM8550 Xiaomi 13. Kept separate from lite_jobs[] so disabling lite=0 does not re-enable
+// crash-looping hardware-absent daemons; individual labels remain overridable via enable-jobs=.
+static const char always_disabled_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
+    "com.apple.fairplayd.H2,com.apple.fairplayd.A2,com.apple.nearbyd,com.apple.filesystems.fskitd";
+
 static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
     "com.apple.photoanalysisd,com.apple.mediaanalysisd,com.apple.mediastream.mstreamd,"
     "com.apple.findmy.findmybeaconingd,"
     "com.apple.softwareupdateservicesd,com.apple.ndoagent,com.apple.biomesyncd,"
-    "com.apple.eyereliefd,com.apple.fairplayd.A2,"
+    "com.apple.eyereliefd,"
     "com.apple.mobile.obliteration,com.apple.coreduetd,com.apple.perfpowermetricd,"
     "com.apple.siriinferenced,com.apple.siriknowledged,com.apple.siriactionsd,"
     "com.apple.duetexpertd,com.apple.modelcatalogd,com.apple.coresymbolicationd,"
-    "com.apple.fairplayd.H2,com.apple.aonsensed,com.apple.filesystems.fskitd,"
+    "com.apple.aonsensed,"
     "com.apple.pfd,com.apple.lskdd";
 
 // Always-on board switches (pexpert/gen/bootargs.c reads these after the bootloader command line,
@@ -150,18 +156,28 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
         return error;
     }
     if (setup == 1) printf("fuxi setup flags reset: Hello page on this boot\n");
-    if (!enabled && !jobs[0] && !enable_jobs[0] && !lite && modem != 0) {
+    if (!enabled && !always_disabled_jobs[0] && !jobs[0] && !enable_jobs[0] && !lite && modem != 0) {
         sheng_watchdog_policy_status = 0;
         return 0;
     }
     policy[0] = 0;
     if (strlcat(policy, policy_head, sizeof(policy)) >= sizeof(policy)) return EINVAL;
     if (enabled && strlcat(policy, policy_watchdogd, sizeof(policy)) >= sizeof(policy)) return EINVAL;
+    for (const char *c = always_disabled_jobs; *c;) {
+        const char *e = c;
+        while (*e && *e != ',') ++e;
+        if (e > c && job_in_list(enable_jobs, c, (size_t)(e - c))) {
+            c = *e ? e + 1 : e;
+            continue;
+        }
+        if ((error = append_job(&c))) return error;
+    }
     if (lite) {
         for (const char *c = lite_jobs; *c;) {
             const char *e = c;
             while (*e && *e != ',') ++e;
-            if (e > c && job_in_list(enable_jobs, c, (size_t)(e - c))) {
+            if (e > c && (job_in_list(enable_jobs, c, (size_t)(e - c)) ||
+                          job_in_list(always_disabled_jobs, c, (size_t)(e - c)))) {
                 c = *e ? e + 1 : e;
                 continue;
             }
