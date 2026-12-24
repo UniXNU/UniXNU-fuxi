@@ -50,6 +50,9 @@ volatile uint32_t native_video_fw_errors;
 namespace {
 constexpr uint64_t kVpu = QCOM_IRIS_BASE, kRsc = 0x17a20000, kCmdDb = 0x81c60000, kCarveout = 0x9bb00000;
 constexpr uint64_t kCarveoutSize = 0x700000, kCmdDbSize = 0x20000;
+/* Fixed < 4 GiB PAS metadata slot immediately after FUXI_MODEM_LOW_META (0x81480000..0x81485000),
+ * well below xbl_dt_log_merged (0x81a00000) and outside XNU DRAM (>= 0x8c0000000). */
+constexpr uint64_t kVpuLowMetaBase = 0x81485000ull, kVpuLowMetaSpan = 0x10000ull;
 constexpr uint32_t kIntid = 32 + QCOM_IRIS_SPI, kMvs0Hz = 1332000000u, kRscTcs = 0xd00;
 constexpr unsigned kOwnedTcs = 2;                 // shared with USB and the microphone rail, under the apps SMMU lock
 constexpr uint32_t kLevelNominal = 256;           // RPMH_REGULATOR_LEVEL_NOM
@@ -82,6 +85,24 @@ void cleanToPoc(const volatile void *start, size_t length)
     for (uintptr_t a = reinterpret_cast<uintptr_t>(start) & ~(line - 1); a < reinterpret_cast<uintptr_t>(start) + length; a += line)
         __asm__ volatile("dc civac, %0" :: "r"(a) : "memory");
     barrier();
+}
+// On fuxi, gDramBase is 0x8c0000000 so low DRAM / PIL carveouts (0x81485000, 0x9bb00000) map as
+// Device-GRE where DC ZVA (bzero) and unaligned overlapping STP/STR (memcpy) fault on ARMv8.
+void copyToDevice(volatile uint8_t *dst, const uint8_t *src, size_t len)
+{
+    for (; len && (reinterpret_cast<uintptr_t>(dst) & 7u); --len) *dst++ = *src++;
+    for (; len >= 8u; len -= 8u, dst += 8u, src += 8u) {
+        uint64_t word = 0;
+        memcpy(&word, src, sizeof(word));
+        *reinterpret_cast<volatile uint64_t *>(dst) = word;
+    }
+    for (; len; --len) *dst++ = *src++;
+}
+void zeroDevice(volatile uint8_t *dst, size_t len)
+{
+    for (; len && (reinterpret_cast<uintptr_t>(dst) & 7u); --len) *dst++ = 0;
+    for (; len >= 8u; len -= 8u, dst += 8u) *reinterpret_cast<volatile uint64_t *>(dst) = 0;
+    for (; len; --len) *dst++ = 0;
 }
 void fail(int step, int error) {native_video_stats[1] = error; native_video_stats[0] = -step;}
 
@@ -187,24 +208,38 @@ int kitWrite64(void *, size_t at, uint64_t value)
 }
 int kitBarrier(void *) {barrier(); return 0;}
 
-// ---- secure world calls: SMCCC with up to four value arguments, interrupted calls resumed, busy ones retried ----
+// ---- secure world calls: SMCCC with up to four value arguments, interrupted/waitq calls resumed, busy ones retried ----
 struct ScmResult {int64_t x0; uint64_t x1;};
 ScmResult scm(uint32_t svc, uint32_t command, unsigned count, uint64_t a, uint64_t b, uint64_t c, uint64_t d, unsigned rwSecond = 0)
 {
     ScmResult result = {-1, 0};
-    const uint32_t arginfo = qcom_scm_args(count, 0, rwSecond ? QCOM_SCM_RW : 0, 0);
+    const uint32_t baseArginfo = qcom_scm_args(count, 0, rwSecond ? QCOM_SCM_RW : 0, 0);
+    const uint64_t baseFn = qcom_scm_fn(svc, command);
     for (unsigned busy = 0; busy < 20; ++busy) {
-        uint64_t function = qcom_scm_fn(svc, command), session = 0;
+        uint64_t function = baseFn, session = 0;
+        uint32_t curArginfo = baseArginfo;
+        uint64_t curA = a, curB = b, curC = c, curD = d;
         sheng_scm_lock();
         for (unsigned resumes = 0;;) {
-            register uint64_t x0 __asm__("x0") = function, x1 __asm__("x1") = arginfo, x2 __asm__("x2") = a, x3 __asm__("x3") = b,
-                              x4 __asm__("x4") = c, x5 __asm__("x5") = d, x6 __asm__("x6") = session, x7 __asm__("x7") = 0;
+            register uint64_t x0 __asm__("x0") = function, x1 __asm__("x1") = curArginfo, x2 __asm__("x2") = curA, x3 __asm__("x3") = curB,
+                              x4 __asm__("x4") = curC, x5 __asm__("x5") = curD, x6 __asm__("x6") = session, x7 __asm__("x7") = 0;
             __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "+r"(x4), "+r"(x5), "+r"(x6), "+r"(x7)
                              :: "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
             result = {(int64_t)x0, x1};
-            if ((int64_t)x0 != QCOM_SCM_INTERRUPTED || ++resumes > 100000) break;
-            function = QCOM_SCM_INTERRUPTED;
-            session = x6;
+            if ((int64_t)x0 == QCOM_SCM_INTERRUPTED && ++resumes <= 100000) {
+                function = QCOM_SCM_INTERRUPTED;
+                session = x6;
+                continue;
+            }
+            if ((int64_t)x0 == 3 /* QCOM_SCM_WAITQ_WAKE */ && ++resumes <= 100000) {
+                function = (1u << 30) | (2u << 24) | (0x24u << 8) | 0x01u;
+                curArginfo = 1u;
+                curA = x2 & 0xffffffffu;
+                curB = curC = curD = 0;
+                session = 0;
+                continue;
+            }
+            break;
         }
         sheng_scm_unlock();
         if (result.x0 != QCOM_SCM_V2_EBUSY) break;
@@ -302,28 +337,45 @@ int loadFirmwareImage()
     int rc = sheng_fw_open(kFirmware, &file, &size);
     if (rc) return -rc;
     QcomMdtImage *image = IOMallocType(QcomMdtImage);
-    IOBufferMemoryDescriptor *meta = nullptr;
+    Window metaWin = {};
     Window region = {};
     rc = qcom_mdt_parse(image, size, fileRead, file) ? -EINVAL : 0;
     if (!rc && qcom_mdt_span(image) > kCarveoutSize) rc = -EINVAL;
-    uint64_t bytes = rc ? 0 : qcom_mdt_metadata_size(image);
+    const uint64_t bytes = rc ? 0 : qcom_mdt_metadata_size(image);
+    const uint64_t occupied = (bytes + 4095ull) & ~4095ull;
+    if (!rc && (!bytes || occupied > kVpuLowMetaSpan)) rc = -EINVAL;
+    if (!rc && !mapWindow(metaWin, kVpuLowMetaBase, occupied, kIOMapWriteCombineCache)) rc = -ENOMEM;
     if (!rc) {
-        meta = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task, (IOOptionBits)kIODirectionInOut |
-            (IOOptionBits)kIOMemoryPhysicallyContiguous, bytes, 0xfffffffffffff000ull);
-        if (!meta || meta->prepare() != kIOReturnSuccess) rc = -ENOMEM;
+        uint8_t *tmp = static_cast<uint8_t *>(IOMallocData(size_t(bytes)));
+        if (!tmp) {
+            rc = -ENOMEM;
+        } else {
+            if (qcom_mdt_metadata(image, fileRead, file, tmp, bytes)) {
+                rc = -EIO;
+            } else {
+                zeroDevice(metaWin.va, size_t(occupied));
+                copyToDevice(metaWin.va, tmp, size_t(bytes));
+                cleanToPoc(metaWin.va, size_t(occupied));
+            }
+            IOFreeData(tmp, size_t(bytes));
+        }
     }
+    printf("[fuxi-vstep] pas init rc=%d bytes=%llu pa=%#llx\n", rc, (unsigned long long)bytes,
+           (unsigned long long)kVpuLowMetaBase);
     if (!rc) {
-        uint8_t *va = static_cast<uint8_t *>(meta->getBytesNoCopy());
-        if (qcom_mdt_metadata(image, fileRead, file, va, bytes)) rc = -EIO;
-        else cleanToPoc(va, bytes);
+        const ScmResult initRes = scm(QCOM_SCM_SVC_PIL, QCOM_SCM_PAS_INIT_IMAGE, 2,
+                                      QCOM_IRIS_PAS_ID, kVpuLowMetaBase, 0, 0, 1);
+        printf("[fuxi-vstep] pas init done x0=%lld x1=%llu\n", (long long)initRes.x0,
+               (unsigned long long)initRes.x1);
+        if (!scmOk(initRes)) rc = -EIO;
     }
-    printf("[fuxi-vstep] pas init rc=%d\n", rc);
-    if (!rc && !scmOk(scm(QCOM_SCM_SVC_PIL, QCOM_SCM_PAS_INIT_IMAGE, 2, QCOM_IRIS_PAS_ID,
-                          meta->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone), 0, 0, 1)))
-        rc = -EIO;
-    if (!rc && image->relocatable &&
-        !scmOk(scm(QCOM_SCM_SVC_PIL, QCOM_SCM_PAS_MEM_SETUP, 3, QCOM_IRIS_PAS_ID, kCarveout, qcom_mdt_span(image), 0)))
-        rc = -EIO;
+    if (!rc && image->relocatable) {
+        const ScmResult memRes = scm(QCOM_SCM_SVC_PIL, QCOM_SCM_PAS_MEM_SETUP, 3,
+                                     QCOM_IRIS_PAS_ID, kCarveout, qcom_mdt_span(image), 0);
+        printf("[fuxi-vstep] mem setup x0=%lld x1=%llu\n", (long long)memRes.x0,
+               (unsigned long long)memRes.x1);
+        if (!scmOk(memRes)) rc = -EIO;
+    }
     bool initialized = !rc;
     if (!rc && !mapWindow(region, kCarveout, kCarveoutSize, kIOMapWriteCombineCache)) rc = -ENOMEM;
     constexpr size_t kChunk = 256 * 1024;
@@ -334,14 +386,14 @@ int loadFirmwareImage()
         uint64_t at = 0;
         if (!s.load) continue;
         if (qcom_mdt_place(image, i, kCarveout, kCarveoutSize, &at)) {rc = -EINVAL; break;}
-        uint8_t *to = const_cast<uint8_t *>(region.va) + at;
+        volatile uint8_t *to = region.va + at;
         for (uint64_t done = 0; !rc && done < s.file_size;) {
             const size_t n = s.file_size - done < kChunk ? (size_t)(s.file_size - done) : kChunk;
             if (sheng_fw_read(file, s.file_offset + done, bounce, n)) {rc = -EIO; break;}
-            memcpy(to + done, bounce, n);
+            copyToDevice(to + done, bounce, n);
             done += n;
         }
-        if (!rc && s.memory_size > s.file_size) bzero(to + s.file_size, (size_t)(s.memory_size - s.file_size));
+        if (!rc && s.memory_size > s.file_size) zeroDevice(to + s.file_size, (size_t)(s.memory_size - s.file_size));
     }
     barrier();
     if (bounce) IOFreeData(bounce, kChunk);
@@ -356,7 +408,7 @@ int loadFirmwareImage()
     } else if (rc && initialized) {
         scm(QCOM_SCM_SVC_PIL, QCOM_SCM_PAS_SHUTDOWN, 1, QCOM_IRIS_PAS_ID, 0, 0, 0);
     }
-    if (meta) {meta->complete(); meta->release();}
+    unmap(metaWin);
     IOFreeType(image, QcomMdtImage);
     sheng_fw_close(file);
     return rc;
