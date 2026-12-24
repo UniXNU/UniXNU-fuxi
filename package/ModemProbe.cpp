@@ -504,22 +504,26 @@ void publishBasebandDtNodes() {
     IORegistryEntry *bb = OSTypeAlloc(IORegistryEntry);
     if (bb && bb->init()) {
         bb->setName("baseband", gIODTPlane);
-        static const char kCompat[] = "baseband,mav25";
+        static const char kCompat[] = "baseband,n41";
         static const char kModel[]  = "mav25";
         static const char kTransport[] = "pcie";
         const uint32_t chipId = CBS_CHIP_ID;
         const uint32_t bbClass = 3u;
-        const uint32_t imeisv = 60u;
+        const uint32_t imeisv = 13u;
+        const uint32_t defaultOptions = 4u;
         const uint32_t simSlots = 2u;
         const uint8_t zeroImei[32] = {};
+        const uint8_t zeroRegionSku[64] = {};
         if (OSData *d = OSData::withBytes(kCompat, sizeof(kCompat))) { bb->setProperty("compatible", d); d->release(); }
         if (OSData *d = OSData::withBytes(kModel, sizeof(kModel))) { bb->setProperty("model", d); bb->setProperty("baseband-chipset", d); d->release(); }
         if (OSData *d = OSData::withBytes(kTransport, sizeof(kTransport))) { bb->setProperty("transport", d); d->release(); }
         if (OSData *d = OSData::withBytes(&chipId, sizeof(chipId))) { bb->setProperty("chip-id", d); bb->setProperty("baseband-chip-id", d); d->release(); }
         if (OSData *d = OSData::withBytes(&bbClass, sizeof(bbClass))) { bb->setProperty("class", d); d->release(); }
         if (OSData *d = OSData::withBytes(&imeisv, sizeof(imeisv))) { bb->setProperty("imeisv", d); d->release(); }
+        if (OSData *d = OSData::withBytes(&defaultOptions, sizeof(defaultOptions))) { bb->setProperty("default-options", d); d->release(); }
         if (OSData *d = OSData::withBytes(&simSlots, sizeof(simSlots))) { bb->setProperty("num-sim-slots", d); d->release(); }
         if (OSData *d = OSData::withBytes(zeroImei, sizeof(zeroImei))) { bb->setProperty("device-imei", d); d->release(); }
+        if (OSData *d = OSData::withBytes(zeroRegionSku, sizeof(zeroRegionSku))) { bb->setProperty("region-sku", d); d->release(); }
         (void)bb->attachToParent(dtRoot, gIODTPlane);
     }
     OSSafeReleaseNULL(bb);

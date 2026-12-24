@@ -317,7 +317,7 @@ device_type = "buttons"
 "home-button-type" = 2
 
 [adt.baseband.string]
-compatible = "baseband,mav25"
+compatible = "baseband,n41"
 device_type = "baseband"
 model = "mav25"
 "baseband-chipset" = "mav25"
@@ -327,8 +327,10 @@ transport = "pcie"
 "chip-id" = 2044129
 "baseband-chip-id" = 2044129
 class = 3
-imeisv = 60
+imeisv = 13
+"default-options" = 4
 "num-sim-slots" = 2
 
 [adt.baseband.bytes]
 "device-imei" = "0000000000000000000000000000000000000000000000000000000000000000"
+"region-sku" = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"

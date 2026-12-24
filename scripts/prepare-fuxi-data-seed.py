@@ -153,6 +153,7 @@ def main() -> None:
                                 shutil.copy2(src, dst)
                     for name in (
                         'keybags', 'keybags/backup', 'mobile/tmp', 'tmp', 'run',
+                        'wireless', 'wireless/baseband_data', 'wireless/Library',
                         'containers/Bundle', 'containers/Data/System',
                         'containers/Shared/SystemGroup', 'containers/Temp',
                     ):

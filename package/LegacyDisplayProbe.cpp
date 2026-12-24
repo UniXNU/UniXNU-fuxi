@@ -104,10 +104,14 @@ extern "C" volatile int32_t native_modem_probe_stats[8] __attribute__((weak_impo
 extern "C" volatile int32_t native_sdx70_boot_stats[16] __attribute__((weak_import));
 extern "C" volatile uint32_t native_gnss_loc_stats[6] __attribute__((weak_import));
 extern "C" volatile int32_t native_xigua_service[28] __attribute__((weak_import));
+extern "C" volatile int32_t native_xigua_bbfw[8] __attribute__((weak_import));
 extern "C" volatile uint32_t native_xigua_control[20] __attribute__((weak_import));
+extern "C" volatile uint32_t native_xigua_data[24] __attribute__((weak_import));
 extern "C" volatile int32_t native_xigua_uim[12] __attribute__((weak_import));
 extern "C" volatile int32_t native_radio_status[4][8] __attribute__((weak_import));
 extern "C" volatile int32_t native_ipa_init[20] __attribute__((weak_import));
+extern "C" volatile int32_t native_ipa_host[12] __attribute__((weak_import));
+extern "C" volatile int32_t native_ipa_complete[18] __attribute__((weak_import));
 extern "C" volatile int32_t native_ipa_ap[16] __attribute__((weak_import));
 extern "C" volatile int32_t native_ipa_publish[12] __attribute__((weak_import));
 extern "C" volatile int32_t native_ipa_notify[12] __attribute__((weak_import));
@@ -752,7 +756,7 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                      (int)native_mic_capture[0], (int)native_mic_capture[3], (int)native_mic_capture[5]);
             printf("%s\n", abuf);
             if (&native_modem_probe_stats) {
-                printf("[fuxi-modem t=%us] st=%d rc=%d efs=%d tftp=%d/%d/%d gnss=%u/%u/%u/%u xigua=%d/%d/%d\n",
+                printf("[fuxi-modem t=%us] st=%d rc=%d efs=%d tftp=%d/%d/%d gnss=%u/%u/%u/%u xigua=%d/%d/%d bbfw=%d/%d/%d/%d/%d/%d/%d/%d\n",
                        sec, (int)native_modem_probe_stats[0], (int)native_modem_probe_stats[1],
                        (int)native_modem_probe_stats[2], (int)native_modem_probe_stats[3],
                        (int)native_modem_probe_stats[4], (int)native_modem_probe_stats[5],
@@ -762,7 +766,15 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                        &native_gnss_loc_stats ? native_gnss_loc_stats[5] : 0u,
                        &native_xigua_service ? (int)native_xigua_service[0] : -99,
                        &native_xigua_service ? (int)native_xigua_service[1] : -99,
-                       &native_xigua_service ? (int)native_xigua_service[3] : -99);
+                       &native_xigua_service ? (int)native_xigua_service[3] : -99,
+                       &native_xigua_bbfw ? (int)native_xigua_bbfw[0] : -1,
+                       &native_xigua_bbfw ? (int)native_xigua_bbfw[1] : -1,
+                       &native_xigua_bbfw ? (int)native_xigua_bbfw[2] : -1,
+                       &native_xigua_bbfw ? (int)native_xigua_bbfw[3] : -1,
+                       &native_xigua_bbfw ? (int)native_xigua_bbfw[4] : -1,
+                       &native_xigua_bbfw ? (int)native_xigua_bbfw[5] : -1,
+                       &native_xigua_bbfw ? (int)native_xigua_bbfw[6] : -1,
+                       &native_xigua_bbfw ? (int)native_xigua_bbfw[7] : -1);
                 if (&native_sdx70_boot_stats) {
                     printf("[fuxi-sdx70 t=%us] st=%d err=%d assign=%d/%d pas=%d/%d/%d/%d/%d qmp=%d smp2p=%#x gl=%d srv=%d ipa=%d gsi=%#x bb=%d\n",
                            sec,
@@ -776,15 +788,30 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                            (unsigned)native_sdx70_boot_stats[14], (int)native_sdx70_boot_stats[15]);
                 }
                 if (&native_ipa_init && &native_ipa_ap && &native_ipa_publish && &native_ipa_notify) {
-                    printf("[fuxi-ipa t=%us] init=%d/%d/%d/%d ap=%d/%d/%d pub=%d/%d/%d ntf=%d/%d/%d | ctrl=%u/%u/%u uim=%d/%d/%d radio=%d/%d,%d/%d\n",
+                    printf("[fuxi-ipa t=%us] init=%d/%d/%d/%d(ok=%d err=%d) host=%d/%d/%x/%d/%d/%d cmp=%d/%d/%d ap=%d/%d/%d pub=%d/%d/%d ntf=%d/%d/%d | ctrl=%u/%u/%u(st=%u m=%u p=%u) wda=%u/%u uim=%d/%d/%d radio=%d/%d,%d/%d\n",
                            sec,
                            (int)native_ipa_init[0], (int)native_ipa_init[1], (int)native_ipa_init[2], (int)native_ipa_init[3],
+                           (int)native_ipa_init[17], (int)native_ipa_init[13],
+                           &native_ipa_host ? (int)native_ipa_host[0] : -1,
+                           &native_ipa_host ? (int)native_ipa_host[1] : -1,
+                           &native_ipa_host ? (unsigned)native_ipa_host[2] : 0u,
+                           &native_ipa_host ? (int)native_ipa_host[4] : -1,
+                           &native_ipa_host ? (int)native_ipa_host[5] : -1,
+                           &native_ipa_host ? (int)native_ipa_host[6] : -1,
+                           &native_ipa_complete ? (int)native_ipa_complete[1] : -1,
+                           &native_ipa_complete ? (int)native_ipa_complete[17] : -1,
+                           &native_ipa_complete ? (int)native_ipa_complete[2] : -1,
                            (int)native_ipa_ap[0], (int)native_ipa_ap[11], (int)native_ipa_ap[12],
                            (int)native_ipa_publish[0], (int)native_ipa_publish[10], (int)native_ipa_publish[11],
                            (int)native_ipa_notify[0], (int)native_ipa_notify[4], (int)native_ipa_notify[7],
                            &native_xigua_control ? native_xigua_control[0] : 0u,
                            &native_xigua_control ? native_xigua_control[1] : 0u,
                            &native_xigua_control ? native_xigua_control[2] : 0u,
+                           &native_xigua_control ? native_xigua_control[3] : 0u,
+                           &native_xigua_control ? native_xigua_control[4] : 0u,
+                           &native_xigua_control ? native_xigua_control[5] : 0u,
+                           &native_xigua_data ? native_xigua_data[10] : 0u,
+                           &native_xigua_data ? native_xigua_data[11] : 0u,
                            &native_xigua_uim ? (int)native_xigua_uim[0] : -1,
                            &native_xigua_uim ? (int)native_xigua_uim[1] : -1,
                            &native_xigua_uim ? (int)native_xigua_uim[3] : -1,
