@@ -74,6 +74,12 @@ extern "C" volatile uint32_t native_dpu9_ubwc_diag[10] __attribute__((weak_impor
 extern "C" volatile uint64_t native_legacy_e1_stats[16];
 extern "C" volatile uint32_t native_gpu_dcvs[15];
 extern "C" volatile uint32_t native_gpu_dcvs_windows[8];
+extern "C" volatile uint32_t native_gpu_ifpc[12] __attribute__((weak_import));
+extern "C" volatile uint32_t native_gpu_fault_irq[8] __attribute__((weak_import));
+extern "C" uint32_t native_gpu_restart[4] __attribute__((weak_import));
+extern "C" volatile uint32_t native_gpu_irq_masked __attribute__((weak_import));
+extern "C" void native_gpu_ao_diag(uint32_t out[3]) __attribute__((weak_import));
+extern "C" bool native_adreno_preempt_stats(uint32_t *) __attribute__((weak_import));
 extern "C" volatile uint64_t native_adreno_fence_wake[8];
 extern "C" void native_legacy_direct_snapshot(void);
 extern "C" volatile uint32_t native_data_persist_state, native_data_persist_header, native_data_write_back;
@@ -250,11 +256,14 @@ void native_legacy_pm_observed(unsigned stage, IOReturn status, unsigned long or
         if (status == kIOReturnSuccess) {
             const bool on = (ordinal != 0);
             __atomic_store_n(&native_legacy_panel_off, on ? 0u : 1u, __ATOMIC_RELEASE);
-            if (&qcom_dsi_backlight_display_power) qcom_dsi_backlight_display_power(on);
             if (&qcom_pmic_flash_set_display_power) qcom_pmic_flash_set_display_power(on);
-            fuxi_cpufreq_display_power(on);
-            fuxi_gpu_display_power(on);
-            fuxi_wifi_display_power(on);
+            if (&qcom_dsi_backlight_display_power) {
+                qcom_dsi_backlight_display_power(on);
+            } else {
+                fuxi_cpufreq_display_power(on);
+                fuxi_gpu_display_power(on);
+                fuxi_wifi_display_power(on);
+            }
         }
     }
 }
@@ -709,6 +718,22 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                      (unsigned long long)native_adreno_fence_wake[0], (unsigned long long)native_adreno_fence_wake[1],
                      (unsigned long long)native_adreno_fence_wake[2]);
             printf("%s\n", gbuf);
+            if (&native_gpu_ifpc) {
+                uint32_t ao[3] = {}, pre[26] = {};
+                if (&native_gpu_ao_diag) native_gpu_ao_diag(ao);
+                if (&native_adreno_preempt_stats) (void)native_adreno_preempt_stats(pre);
+                printf("[fuxi-snap-ifpc t=%us] st=%u/%x off=%u/%u fw=%u/%u/%u/%u flt=%u/%x rst=%u/%u pre=%u/%u/%u/%u ao=%x/%x/%x msk=%u\n",
+                       sec, native_gpu_ifpc[1], native_gpu_ifpc[2],
+                       native_gpu_ifpc[3], native_gpu_ifpc[4],
+                       native_gpu_ifpc[5], native_gpu_ifpc[6], native_gpu_ifpc[7], native_gpu_ifpc[8],
+                       &native_gpu_fault_irq ? native_gpu_fault_irq[0] : 0u,
+                       &native_gpu_fault_irq ? native_gpu_fault_irq[1] : 0u,
+                       &native_gpu_restart ? native_gpu_restart[0] : 0u,
+                       &native_gpu_restart ? native_gpu_restart[1] : 0u,
+                       pre[0], pre[1], pre[2], pre[8],
+                       ao[0], ao[1], ao[2],
+                       &native_gpu_irq_masked ? native_gpu_irq_masked : 0u);
+            }
         }
         {
             char abuf[256];

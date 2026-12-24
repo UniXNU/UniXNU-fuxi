@@ -15,7 +15,7 @@
  *   - drivers/gpu/drm/msm/adreno/a6xx_gmu.c: a6xx_gmu_oob_bits[GMU_OOB_GPU_SET]
  *   - drivers/gpu/drm/msm/registers/adreno/{a6xx.xml,a6xx_gmu.xml} (A7XX) */
 
-#define SHENG_A740_IFPC_REG_COUNT 58u
+#define SHENG_A740_IFPC_REG_COUNT 61u
 #define SHENG_A740_PWRUP_REG_COUNT 16u
 #define SHENG_A740_DYN_REG_COUNT 2u
 #define SHENG_A740_PWRUP_HEADER_BYTES 16u
@@ -50,7 +50,8 @@
 #else
 #define SHENG_IFPC_RO_CONST
 #endif
-/* a750_ifpc_reglist_regs[] (58 dwords, assigned to 0x43050a01 in a6xx_catalog.c). */
+/* A740 IFPC restore register list (61 dwords: 58 from a750_ifpc_reglist_regs plus
+ * UCHE_CMDQ_CONFIG, CP_AHB_CNTL, CP_LPAC_PROTECT_CNTL programmed by gpuHwInit). */
 static const uint32_t ShengA740IfpcRegs[SHENG_A740_IFPC_REG_COUNT] SHENG_IFPC_RO_CONST = {
     0x0000b608u, 0x0000b609u, 0x0000b60au, 0x0000b60bu, 0x0000b60cu, /* TPL1_BICUBIC_WEIGHTS_TABLE(0..4) */
     0x00000500u, /* RBBM_PERFCTR_CNTL */
@@ -65,6 +66,9 @@ static const uint32_t ShengA740IfpcRegs[SHENG_A740_IFPC_REG_COUNT] SHENG_IFPC_RO
     0x00000868u, 0x00000869u, 0x0000086au, 0x0000086bu, 0x0000086cu, 0x0000086du, 0x0000086eu, 0x0000086fu,
     0x00000870u, 0x00000871u, 0x00000872u, 0x00000873u, 0x00000874u, 0x00000875u, 0x00000876u, 0x00000877u,
     0x00000878u, 0x00000879u, 0x0000087au, 0x0000087bu, 0x0000087cu, 0x0000087du, 0x0000087eu, 0x0000087fu,
+    0x00000e3cu, /* UCHE_CMDQ_CONFIG */
+    0x0000098du, /* CP_AHB_CNTL */
+    0x00000b09u, /* CP_LPAC_PROTECT_CNTL */
 };
 
 /* a7xx_pwrup_reglist_regs[] (16 dwords, matches Adreno740/NativeAdrenoPwrupRegs.h). */
@@ -489,9 +493,8 @@ static inline int sheng_gpu_ifpc_fenced_mmio(
         if (rc == 0 || attempt != 0u || !ops->oob_acquire) break;
         if (ops->oob_acquire(cookie, &did_set_oob) != 0) break;
         oob_held = 1;
-        /* Clear any stale AHB fence drop status after waking GX via OOB_GPU_SET. */
-        (void)ops->write_gmu(cookie, SHENG_GMU_REG_AHB_FENCE_STATUS_CLR, 0x7u);
-        ops->base->barrier(cookie);
+        /* Never clear GMU_AHB_FENCE_STATUS_CLR (0x23b14) here: clearing 0x7u races concurrent
+         * CP_RB_WPTR (bit 0) and preemption (bit 1) fenced writes and causes silent dropped WPTRs. */
     }
     if (rc == 0) {
         if (is_write) {
@@ -511,12 +514,12 @@ static inline int sheng_gpu_ifpc_fenced_mmio(
 
 /* IFPC-safe fenced write for CP_RB_WPTR (drop_mask=0x1) and preemption trigger regs
  * 0x8a0..0x8d2 (drop_mask=0x2):
- *   1) Issue fenced GX write + barrier.
+ *   1) Issue the initial fenced GX write + barrier (triggers GMU IFPC wake if collapsed).
  *   2) Read BOTH GMU_AHB_FENCE_STATUS (0x23b13) and GMU_AO_AHB_FENCE_CTRL (0x23b10).
  *   3) Succeed ONLY when (status & drop_mask) == 0 AND fence_ctrl == 0.
- *   4) If dropped (triggering GMU's ~200-400 us IFPC wake), poll AO_AHB_FENCE_CTRL up to
- *      500 us until GMU opens the fence (0), ONLY THEN clear drop_mask in
- *      GMU_AHB_FENCE_STATUS_CLR (0x23b14), and retry the write. */
+ *   4) If dropped or fenced, poll AO_AHB_FENCE_CTRL == 0 AND (GX_STATUS & 0x3) == 0 without
+ *      issuing blind GX writes into a closed fence (bounded <= 10 ms total under caller lock).
+ *      ONLY once unfenced and GX awake, clear ONLY drop_mask in 0x23b14 and re-issue the write. */
 static inline int sheng_gpu_ifpc_fenced_write_safe(
     const struct sheng_gpu_ifpc_guard_ops *ops,
     void *cookie,
@@ -532,14 +535,42 @@ static inline int sheng_gpu_ifpc_fenced_write_safe(
         return -1;
     }
 
-    for (unsigned attempt = 0; attempt < 200u; ++attempt) {
+    if (ops->base->write_gpu(cookie, reg, value) != 0) return -2;
+    ops->base->barrier(cookie);
+
+    uint32_t status = 0u, fence_ctrl = 0u;
+    if (ops->base->read_gmu(cookie, SHENG_GMU_REG_AHB_FENCE_STATUS, &status) != 0 ||
+        ops->base->read_gmu(cookie, SHENG_GMU_REG_AO_AHB_FENCE_CTRL, &fence_ctrl) != 0) {
+        return -2;
+    }
+    if ((status & drop_mask) == 0u && fence_ctrl == 0u) return 0;
+
+    for (unsigned attempt = 0; attempt < 10u; ++attempt) {
+        ++retries;
+        uint32_t gx = SHENG_GMU_GX_OFF_MASK;
+        for (unsigned poll = 0; poll < 100u; ++poll) {
+            if (ops->base->read_gmu(cookie, SHENG_GMU_REG_AO_AHB_FENCE_CTRL, &fence_ctrl) != 0 ||
+                ops->base->read_gmu(cookie, SHENG_GMU_REG_GX_STATUS, &gx) != 0) {
+                if (retries_out) *retries_out = retries;
+                return -2;
+            }
+            if (fence_ctrl == 0u && (gx & SHENG_GMU_GX_OFF_MASK) == 0u) break;
+            ops->base->delay_us(cookie, 10u);
+        }
+        if (fence_ctrl != 0u || (gx & SHENG_GMU_GX_OFF_MASK) != 0u) continue;
+
+        if (ops->write_gmu(cookie, SHENG_GMU_REG_AHB_FENCE_STATUS_CLR, drop_mask) != 0) {
+            if (retries_out) *retries_out = retries;
+            return -2;
+        }
+        ops->base->barrier(cookie);
+
         if (ops->base->write_gpu(cookie, reg, value) != 0) {
             if (retries_out) *retries_out = retries;
             return -2;
         }
         ops->base->barrier(cookie);
 
-        uint32_t status = 0u, fence_ctrl = 0u;
         if (ops->base->read_gmu(cookie, SHENG_GMU_REG_AHB_FENCE_STATUS, &status) != 0 ||
             ops->base->read_gmu(cookie, SHENG_GMU_REG_AO_AHB_FENCE_CTRL, &fence_ctrl) != 0) {
             if (retries_out) *retries_out = retries;
@@ -548,24 +579,6 @@ static inline int sheng_gpu_ifpc_fenced_write_safe(
         if ((status & drop_mask) == 0u && fence_ctrl == 0u) {
             if (retries_out) *retries_out = retries;
             return 0;
-        }
-
-        ++retries;
-        for (unsigned poll = 0; poll < 50u && fence_ctrl != 0u; ++poll) {
-            ops->base->delay_us(cookie, 10u);
-            if (ops->base->read_gmu(cookie, SHENG_GMU_REG_AO_AHB_FENCE_CTRL, &fence_ctrl) != 0) {
-                if (retries_out) *retries_out = retries;
-                return -2;
-            }
-        }
-        if (fence_ctrl == 0u) {
-            if (ops->write_gmu(cookie, SHENG_GMU_REG_AHB_FENCE_STATUS_CLR, drop_mask) != 0) {
-                if (retries_out) *retries_out = retries;
-                return -2;
-            }
-            ops->base->barrier(cookie);
-        } else {
-            ops->base->delay_us(cookie, 10u);
         }
     }
     if (retries_out) *retries_out = retries;

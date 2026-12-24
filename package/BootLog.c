@@ -45,6 +45,12 @@ extern volatile uint32_t fuxi_diag_heartbeat[4] __attribute__((weak_import));
 extern volatile int32_t native_appsync_sb_stage __attribute__((weak_import));
 extern volatile int32_t native_appsync_sb_status __attribute__((weak_import));
 extern volatile uint32_t native_wifi_aspm[6] __attribute__((weak_import));
+extern volatile int32_t boot_reset_wdt_stats[4] __attribute__((weak_import));
+extern volatile uint32_t native_gpu_ifpc[12] __attribute__((weak_import));
+extern volatile uint32_t native_gpu_fault_irq[8] __attribute__((weak_import));
+extern uint32_t native_gpu_restart[4] __attribute__((weak_import));
+extern volatile uint32_t native_gpu_irq_masked __attribute__((weak_import));
+extern volatile uint32_t armcpu_irq_drain_most __attribute__((weak_import));
 
 enum {
     kLogBlock = 4096u,
@@ -81,7 +87,13 @@ struct fuxi_ufs_log_hdr {
     uint32_t early_bufx;
     uint32_t early_wraps;
     uint32_t diag_heartbeat[4];
+    int32_t wdt_pings;
+    uint32_t gpu_ifpc_diag[5];  /* state, gx_st, retries, fails, irq_drops */
+    uint32_t gpu_fault_diag[4]; /* flt_cnt, flt_st, rst_cnt, rst_step */
+    uint32_t gpu_irq_masked;
+    uint32_t armcpu_irq_drain;
 };
+_Static_assert(sizeof(struct fuxi_ufs_log_hdr) <= kLogBlock, "FXUFSLOG header exceeds 1 block");
 
 volatile uint32_t boot_log_state;   /* 0 waiting, 1 open, 2 disabled, 3 refused */
 volatile uint32_t boot_log_rounds;
@@ -328,6 +340,24 @@ static void boot_log_flush_round(void) {
     if (&fuxi_diag_heartbeat) {
         for (unsigned i = 0; i < 4u; ++i) h->diag_heartbeat[i] = fuxi_diag_heartbeat[i];
     }
+    h->wdt_pings = &boot_reset_wdt_stats ? boot_reset_wdt_stats[3] : -1;
+    if (&native_gpu_ifpc) {
+        h->gpu_ifpc_diag[0] = native_gpu_ifpc[1];
+        h->gpu_ifpc_diag[1] = native_gpu_ifpc[2];
+        h->gpu_ifpc_diag[2] = native_gpu_ifpc[6];
+        h->gpu_ifpc_diag[3] = native_gpu_ifpc[7];
+        h->gpu_ifpc_diag[4] = native_gpu_ifpc[8];
+    }
+    if (&native_gpu_fault_irq) {
+        h->gpu_fault_diag[0] = native_gpu_fault_irq[0];
+        h->gpu_fault_diag[1] = native_gpu_fault_irq[1];
+    }
+    if (&native_gpu_restart) {
+        h->gpu_fault_diag[2] = native_gpu_restart[0];
+        h->gpu_fault_diag[3] = native_gpu_restart[1];
+    }
+    h->gpu_irq_masked = &native_gpu_irq_masked ? native_gpu_irq_masked : 0u;
+    h->armcpu_irq_drain = &armcpu_irq_drain_most ? armcpu_irq_drain_most : 0u;
 
     if (native_ufs_log_write(0u, 1u, gHdr) && native_ufs_log_sync()) {
         boot_log_rounds++;

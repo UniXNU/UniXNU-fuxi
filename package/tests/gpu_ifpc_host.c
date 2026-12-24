@@ -129,7 +129,7 @@ int main(void) {
         assert(sheng_gpu_ifpc_keepalive_refcount(&ka) == 0u);
     }
 
-    /* 2. Collapsed GX (0x3) with sticky 0x23b13 -> wakes via OOB_GPU_SET, clears 0x23b14=0x7, reads GX, releases OOB+KA. */
+    /* 2. Collapsed GX (0x3) with sticky 0x23b13 -> wakes via OOB_GPU_SET WITHOUT clearing 0x23b14=0x7, reads GX, releases OOB+KA. */
     {
         struct mock_gpu m = {
             .gx_status = 0x3u,
@@ -143,9 +143,40 @@ int main(void) {
         assert(sheng_gpu_ifpc_fenced_read(&guard_ops, &m, &ka, 0x0210u * 4u, &out) == 0);
         assert(out == 0xfeedbeefu);
         assert(m.oob_acquires == 1u && m.oob_releases == 1u);
-        assert(m.ahb_clears == 1u && m.ahb_status == 0u);
+        assert(m.ahb_clears == 0u && m.ahb_status == 0x3u); /* never clobber concurrent WPTR/preempt drop bits */
         assert(m.gpu_reads == 1u);
         assert(m.keepalive == 0u && sheng_gpu_ifpc_keepalive_refcount(&ka) == 0u);
+    }
+
+    /* 2b. Keepalive-only read (oob_acquire=NULL, used by ringRead/preemptRead) fails closed without OOB wake. */
+    {
+        struct sheng_gpu_ifpc_guard_ops ro_ops = guard_ops;
+        ro_ops.oob_acquire = NULL;
+        ro_ops.oob_release = NULL;
+        struct mock_gpu m = {
+            .gx_status = 0x3u,
+            .ahb_status = 0x0u,
+            .fence_ctrl = 0x1u,
+            .gpu_reg_val = 0xdeadbeefu,
+            .oob_wake_ok = 1,
+        };
+        sheng_gpu_ifpc_keepalive_t ka = {0};
+        uint32_t out = 0x11111111u;
+        assert(sheng_gpu_ifpc_fenced_read(&ro_ops, &m, &ka, 0x08a0u, &out) < 0);
+        assert(out == 0u && m.gpu_reads == 0u && m.oob_acquires == 0u && m.ahb_clears == 0u);
+        assert(m.keepalive == 0u && sheng_gpu_ifpc_keepalive_refcount(&ka) == 0u);
+    }
+
+    /* 2c. A740 IFPC restore register list includes UCHE_CMDQ_CONFIG, CP_AHB_CNTL, CP_LPAC_PROTECT_CNTL. */
+    {
+        assert(SHENG_A740_IFPC_REG_COUNT == 61u);
+        int has_uche = 0, has_ahb = 0, has_lpac = 0;
+        for (unsigned i = 0; i < SHENG_A740_IFPC_REG_COUNT; ++i) {
+            if (ShengA740IfpcRegs[i] == 0x00000e3cu) has_uche = 1;
+            if (ShengA740IfpcRegs[i] == 0x0000098du) has_ahb = 1;
+            if (ShengA740IfpcRegs[i] == 0x00000b09u) has_lpac = 1;
+        }
+        assert(has_uche && has_ahb && has_lpac);
     }
 
     /* 3. Collapsed GX when OOB wake fails -> fails closed with ZERO raw GX MMIO touches. */
@@ -211,6 +242,20 @@ int main(void) {
         assert(m.last_ahb_clear_mask == 0x1u);
         assert(m.ahb_status == 0x2u); /* bit 1 untouched */
         assert(m.gpu_writes == 2u && m.gpu_reg_val == 0x42u);
+    }
+
+    /* 7b. fenced_write_safe bounded timeout (<=10 retries, never writes into closed fence). */
+    {
+        struct mock_gpu m = {
+            .gx_status = 0x3u,
+            .ahb_status = 0x1u,
+            .fence_ctrl = 0x1u,
+        };
+        uint32_t retries = 0u;
+        assert(sheng_gpu_ifpc_fenced_write_safe(&guard_ops, &m, 0x0807u, 0x77u, 0x1u, &retries) == -3);
+        assert(retries == 10u);
+        assert(m.gpu_writes == 1u); /* only initial trigger write, never 200 blind writes */
+        assert(m.clear_while_fenced == 0u && m.ahb_clears == 0u);
     }
 
     /* 8. Refcounted keepalive across nested load-pause + IRQ holder. */
