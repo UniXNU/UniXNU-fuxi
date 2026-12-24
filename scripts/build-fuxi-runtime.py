@@ -284,13 +284,21 @@ def build_apple_auth_store(device, work, pagesize):
                  daemons_dir / 'org.unixnu.anisetted.plist')
 
     built_bins = ['unixnu-anisetted']
-    if os.environ.get('UNIXNU_ENABLE_SAPD') == '1':
+    if os.environ.get('UNIXNU_ENABLE_SAPD', '1') == '1':
         sapd_bin = bin_dir / 'unixnu-sapd'
+        fp_engines_dir = bin_dir / 'unixnu-fp-engines'
+        fp_engines_dir.mkdir(parents=True, exist_ok=True)
         run(sys.executable, auth_dir / 'sapd/scripts/build-sapd.py',
-            '--cache-dir', ROOT / '.cache/unicorn-ios',
+            '--cache-dir', deps_cache / 'unicorn-ios',
             '--output', sapd_bin,
             '--pagesize', str(pagesize),
             '--sign')
+        run(sys.executable, auth_dir / 'sapd/scripts/fetch-fp-engines.py',
+            '--cache-dir', deps_cache / 'fp-engines',
+            '--output', fp_engines_dir)
+        run(sys.executable, auth_dir / 'sapd/scripts/fetch-aoskit.py',
+            '--cache-dir', deps_cache / 'aoskit',
+            '--output', fp_engines_dir)
         shutil.copy2(auth_dir / 'sapd/org.unixnu.sapd.plist',
                      daemons_dir / 'org.unixnu.sapd.plist')
         built_bins.append('unixnu-sapd')
@@ -523,7 +531,7 @@ def _runtime_fingerprint(request: dict, device: Path, tree: Path, pagesize: int,
         'data_gib': data_gib,
         'skip_setup': skip_setup,
         'ios_air_cache': os.environ.get('UNIXNU_IOS_AIR_CACHE', '1'),
-        'enable_sapd': os.environ.get('UNIXNU_ENABLE_SAPD', '0'),
+        'enable_sapd': os.environ.get('UNIXNU_ENABLE_SAPD', '1'),
         'os_image': _os_image_identity(request.get('os_image')),
     }
     h.update(json.dumps(spec, sort_keys=True).encode() + b'\0')

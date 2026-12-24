@@ -296,8 +296,10 @@ jobs:
         if: runner.environment != 'self-hosted'
         with:
           path: UniXNU/.cache/apple-auth-deps
-          key: fuxi-apple-auth-deps-v1-${{ hashFiles('device/drivers/AppleAuthStore/anisetted/apple-auth-store-v1-md.patch', 'device/drivers/AppleAuthStore/scripts/build-anisetted.py') }}
-          restore-keys: fuxi-apple-auth-deps-v1-
+          key: fuxi-apple-auth-deps-v2-${{ hashFiles('device/drivers/AppleAuthStore/anisetted/apple-auth-store-v1-md.patch', 'device/drivers/AppleAuthStore/scripts/build-anisetted.py', 'device/drivers/AppleAuthStore/sapd/scripts/build-sapd.py', 'device/drivers/AppleAuthStore/sapd/scripts/fetch-fp-engines.py', 'device/drivers/AppleAuthStore/sapd/scripts/fetch-aoskit.py') }}
+          restore-keys: |
+            fuxi-apple-auth-deps-v2-
+            fuxi-apple-auth-deps-v1-
 
       - uses: actions/cache/restore@v4
         id: runtime-deps-cache
@@ -475,7 +477,7 @@ jobs:
         run: |
           {
             [ -f "device/.cache/firmware/fuxi/a740_zap.mbn" ] && [ -f "device/.cache/firmware/fuxi/CAMERA_ICP.mbn" ] && echo "firmware=true" || echo "firmware=false"
-            [ -f "UniXNU/.cache/apple-auth-deps/libmbedcrypto.a" ] && echo "apple_auth=true" || echo "apple_auth=false"
+            [ -f "UniXNU/.cache/apple-auth-deps/libmbedcrypto.a" ] && [ -f "UniXNU/.cache/apple-auth-deps/unicorn-ios/libunicorn_all.a" ] && [ -f "UniXNU/.cache/apple-auth-deps/fp-engines/libstoreapi.so" ] && echo "apple_auth=true" || echo "apple_auth=false"
             [ -f "$WORK_DIR/tree/build/mesa-tu-ios27/build.ninja" ] && [ -f "$WORK_DIR/tree/build/mesa-tu-ios27.cross" ] && echo "runtime_deps=true" || echo "runtime_deps=false"
             [ -f "$WORK_DIR/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json" ] && echo "xnu=true" || echo "xnu=false"
             [ -f "uefi-fuxi/Build/fuxiPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd" ] && echo "uefi=true" || echo "uefi=false"
@@ -491,7 +493,7 @@ jobs:
         if: always() && runner.environment != 'self-hosted' && steps.apple-auth-cache.outputs.cache-hit != 'true' && steps.cache-ready.outputs.apple_auth == 'true'
         with:
           path: UniXNU/.cache/apple-auth-deps
-          key: fuxi-apple-auth-deps-v1-${{ hashFiles('device/drivers/AppleAuthStore/anisetted/apple-auth-store-v1-md.patch', 'device/drivers/AppleAuthStore/scripts/build-anisetted.py') }}
+          key: fuxi-apple-auth-deps-v2-${{ hashFiles('device/drivers/AppleAuthStore/anisetted/apple-auth-store-v1-md.patch', 'device/drivers/AppleAuthStore/scripts/build-anisetted.py', 'device/drivers/AppleAuthStore/sapd/scripts/build-sapd.py', 'device/drivers/AppleAuthStore/sapd/scripts/fetch-fp-engines.py', 'device/drivers/AppleAuthStore/sapd/scripts/fetch-aoskit.py') }}
 
       - uses: actions/cache/save@v4
         if: always() && runner.environment != 'self-hosted' && steps.runtime-deps-cache.outputs.cache-hit != 'true' && steps.cache-ready.outputs.runtime_deps == 'true'

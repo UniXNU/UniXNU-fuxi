@@ -674,7 +674,11 @@ static void ioregWalk(const fx_iokit_api *io, fx_io_registry_entry_t entry, cons
                         id v = dict[k];
                         NSString *desc = [NSString stringWithFormat:@"%@", v];
                         desc = [desc stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
-                        if (desc.length > 160) desc = [[desc substringToIndex:157] stringByAppendingString:@"..."];
+                        if ((!filter || !*filter) && desc.length > 512) {
+                            desc = [[desc substringToIndex:509] stringByAppendingString:@"..."];
+                        } else if (desc.length > 8192) {
+                            desc = [[desc substringToIndex:8189] stringByAppendingString:@"..."];
+                        }
                         if (!filter || !*filter) {
                             for (int i = 0; i < depth + 1; ++i) fputs("  ", stdout);
                         } else {

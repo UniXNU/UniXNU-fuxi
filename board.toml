@@ -282,6 +282,7 @@ boot_partition_bytes = 201326592
 [adt.chosen.u32]
 kernel-ctrr-to-be-enabled = 0
 "coachz-baseband" = 1
+"xigua-uim-reprovision" = 1
 
 [adt.defaults.u32]
 vmm-present = 1
