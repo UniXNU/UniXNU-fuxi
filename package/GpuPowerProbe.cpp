@@ -540,9 +540,11 @@ void ifpcResumeFromLoad() {
     IOLockUnlock(gIfpc.lock);
 }
 __attribute__((noinline)) int ringMmioIfpc(bool isWrite, uint32_t reg, uint32_t writeVal, uint32_t *readOut) {
+    const bool canOob = ifpcCanSleep();
     if (isWrite && reg == A740_CP_RB_WPTR) {
         const sheng_gpu_ifpc_guard_ops wops{&kIfpcOps, gmuWrAt, ifpcIrqDisable, ifpcIrqRestore,
-                                            ifpcOobAcquire, ifpcOobRelease};
+                                            canOob ? ifpcOobAcquire : nullptr,
+                                            canOob ? ifpcOobRelease : nullptr};
         uint32_t retries = 0;
         const int rc = sheng_gpu_ifpc_fenced_write_safe(&wops, nullptr, reg, writeVal, 1u, &retries);
         native_gpu_ifpc[5] = native_gpu_ifpc[5] + 1u;
@@ -559,7 +561,6 @@ __attribute__((noinline)) int ringMmioIfpc(bool isWrite, uint32_t reg, uint32_t 
     // before ANY GX read or non-WPTR GX write so GMU CM3 cannot collapse GX mid-AHB transaction
     // and ifpcResumeFromLoad() cannot race KEEPALIVE 1->0 against an in-flight read.
     // In IRQ/non-sleepable context, fail closed via keepalive-only if GX is not live-ready.
-    const bool canOob = ifpcCanSleep();
     const sheng_gpu_ifpc_guard_ops ops{&kIfpcOps, gmuWrAt, ifpcIrqDisable, ifpcIrqRestore,
                                        canOob ? ifpcOobAcquire : nullptr,
                                        canOob ? ifpcOobRelease : nullptr};
@@ -638,15 +639,18 @@ int ringRead(void *, uint32_t reg, uint32_t *value) {
 }
 int ringBarrier(void *) {__asm__ volatile("dsb sy" ::: "memory"); return 0;}
 // Preemption registers 0x8a0..0x8d2 sit inside GMU_AHB_FENCE_RANGE_0 (WRITEDROPPED1 = bit 1).
-// Poll GMU_AO_AHB_FENCE_CTRL == 0 before clearing bit 1 in 0x23b14 and retrying.
+// Poll GMU_AO_AHB_FENCE_CTRL == 0 before clearing bit 1 in 0x23b14 and retrying, escalating to
+// ACKed GMU_OOB_GPU_SET when sleepable (ifpcCanSleep()) if fast auto-wake retries do not land.
 int preemptWrite(void *, uint32_t reg, uint32_t value) {
     if (reg >= 0x8a0u && reg <= 0x8d2u) {
+        const bool canOob = ifpcCanSleep();
         const sheng_gpu_ifpc_guard_ops ops{&kIfpcOps, gmuWrAt, ifpcIrqDisable, ifpcIrqRestore,
-                                           ifpcOobAcquire, ifpcOobRelease};
+                                           canOob ? ifpcOobAcquire : nullptr,
+                                           canOob ? ifpcOobRelease : nullptr};
         uint32_t retries = 0;
         const int rc = sheng_gpu_ifpc_fenced_write_safe(&ops, nullptr, reg, value, 0x2u, &retries);
         if (retries) native_gpu_ifpc[6] = native_gpu_ifpc[6] + retries;
-        if (rc != 0) native_gpu_ifpc[7] = native_gpu_ifpc[7] + 1u;
+        if (rc != 0) logIfpcMmioFail(true, reg, rc);
         return rc != 0 ? 1 : 0;
     }
     return ringWrite(nullptr, reg, value);
@@ -2363,6 +2367,11 @@ IOReturn gpuRestart(void *, NativeAdrenoRing *ring, uint32_t completed) {
             native_gpu_trace_record(65u /* GpuTraceProblem */, 0, values, 12);
         }
         if (gate.gx_readable) {
+            // Keep GMU_OOB_GPU_SET asserted (gmuClearOobGpuSet() intentionally skipped when
+            // ifpcWasActive && oobWakeOk) so live GMU FW cannot collapse GX once gIfpc.active
+            // is forced to 0; clear stale AHB fence drop bits after logging gate.ahb_status.
+            gmuWr(SHENG_GMU_REG_AHB_FENCE_STATUS_CLR, 0x7u);
+            ifpcBarrier(nullptr);
             (void)ringWrite(nullptr, A740_RBBM_INT_0_MASK, 0x33d283c2u & ~kGpuFaultIrqMask);
             (void)ringWrite(nullptr, A740_RBBM_INT_CLEAR_CMD, ~0u);
             unmaskGpuIrqPaired();
