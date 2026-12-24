@@ -78,6 +78,11 @@ amfi-only-platform-code = 1
 [adt.product.audio.u32]
 "acoustic-id" = 8023
 
+[adt.product.audio.bytes]
+# Stock V57AP DeviceTree.v57ap.im4p /product/audio actuator CPMS budget properties read by VirtualAudio.
+"actuator-cpms-bgd_inst" = "d6060000b01d0000"
+"actuator-cpms-bgd_100ms" = "f4010000ef0e0000"
+
 # /product/haptics so MobileGestalt answers DeviceSupportsHaptics=true and
 # CoreHaptics/VirtualAudio routes ringtones, UI feedback, and haptics to Actuator.
 [adt.product.haptics.u32]
