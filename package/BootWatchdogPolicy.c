@@ -10,6 +10,8 @@
 #include <pexpert/pexpert.h>
 
 extern void boot_log_startup_result(const char *, int) __attribute__((weak_import));
+extern uint32_t vm_compressor_mode __attribute__((weak_import));
+extern int memorystatus_freeze_enabled __attribute__((weak_import));
 static int policy_step(const char *stage, int result) {
     if (&boot_log_startup_result) boot_log_startup_result(stage, result);
     return result;
@@ -61,7 +63,7 @@ char PE_builtin_boot_args[] =
     "gop-timed-present=1 kernel_stack_pages=2 acm_fastsim=1 "
     "exec-env=iconservicesagent:CI_ENABLE_MPS=0 ci-mps=0 "
     "gpu-owned-coherent=1 disable-watchdogd=1 offline-legacy-cpu-present=1 sheng-video=1 "
-    "vm_compressor=2 lite=0 no-lc=1 jetsam-min-mb=256 "
+    "lite=0 no-lc=1 jetsam-min-mb=256 "
     "ios-auth-compat=1 ios-store-compat=1 unixnu-fp-pager=1 thid_should_crash=0 "
     "disable-jobs=com.apple.ReportMemoryException"
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
@@ -156,8 +158,24 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
         return error;
     }
     if (setup == 1) printf("fuxi setup flags reset: Hello page on this boot\n");
+    // Ensure /private/var/vm exists on both fresh and existing persistent Data volumes
+    // so iOS 27 Memory Freezer (VM_PAGER_FREEZER_WITH_SWAP = 32) can create /private/var/vm/swapfileN.
+    const char *vm_dir = "/private/var/vm";
+    int vm_dir_error = copyout(vm_dir, scratch, strlen(vm_dir) + 1);
+    if (!vm_dir_error) {
+        struct mkdir_args vm_md = {.path = scratch, .mode = 0755};
+        vm_dir_error = POLICY_CALL("vm swap dir mkdir", mkdir(p, &vm_md, &result));
+        if (vm_dir_error == EEXIST) vm_dir_error = 0;
+    }
+    if (vm_dir_error) {
+        printf("fuxi vm swap dir (/private/var/vm) mkdir failed: %d\n", vm_dir_error);
+    }
     if (!enabled && !always_disabled_jobs[0] && !jobs[0] && !enable_jobs[0] && !lite && modem != 0) {
         sheng_watchdog_policy_status = 0;
+        printf("fuxi launch policy: 0 (no jobs; vm_dir=%d vm_compressor=%u freeze=%d)\n",
+            vm_dir_error,
+            (&vm_compressor_mode) ? vm_compressor_mode : 0u,
+            (&memorystatus_freeze_enabled) ? memorystatus_freeze_enabled : -1);
         return 0;
     }
     policy[0] = 0;
@@ -261,6 +279,9 @@ done:
         }
     }
     sheng_watchdog_policy_status = error;
-    printf("fuxi launch policy: %d (disable-watchdogd=%d lite=%d modem=%d)\n", error, enabled, lite, modem);
+    printf("fuxi launch policy: %d (disable-watchdogd=%d lite=%d modem=%d vm_dir=%d vm_compressor=%u freeze=%d)\n",
+        error, enabled, lite, modem, vm_dir_error,
+        (&vm_compressor_mode) ? vm_compressor_mode : 0u,
+        (&memorystatus_freeze_enabled) ? memorystatus_freeze_enabled : -1);
     return error;
 }

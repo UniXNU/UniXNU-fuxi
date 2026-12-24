@@ -32,6 +32,11 @@ extern task_t proc_task(proc_t);
 extern void proc_name(int pid, char *buf, int size);
 extern void proc_iterate(unsigned, int (*)(proc_t, void *), void *, int (*)(proc_t, void *), void *);
 extern uint64_t recount_thread_time_mach(struct thread *thread);
+extern uint32_t vm_compressor_mode __attribute__((weak_import));
+extern int memorystatus_freeze_enabled __attribute__((weak_import));
+extern int vm_num_swap_files __attribute__((weak_import));
+extern unsigned int memorystatus_frozen_count __attribute__((weak_import));
+extern uint64_t memorystatus_thaw_count_since_boot __attribute__((weak_import));
 
 #define PROC_RETURNED 0
 #define PROC_ALLPROCLIST (1U << 0)
@@ -489,6 +494,15 @@ fuxi_stall_diag_tick(unsigned sec)
 		}
 		printf(" %s[%d]=%lluMB(%ut)",
 		    m->name, m->pid, (unsigned long long)(m->fp_bytes >> 20), m->threads);
+	}
+	if (&vm_compressor_mode || &memorystatus_freeze_enabled || &vm_num_swap_files ||
+	    &memorystatus_frozen_count || &memorystatus_thaw_count_since_boot) {
+		printf(" | vm_comp=%u freeze=%d swap=%d frozen=%u thaw=%llu",
+		    (&vm_compressor_mode) ? vm_compressor_mode : 0u,
+		    (&memorystatus_freeze_enabled) ? memorystatus_freeze_enabled : -1,
+		    (&vm_num_swap_files) ? vm_num_swap_files : -1,
+		    (&memorystatus_frozen_count) ? memorystatus_frozen_count : 0u,
+		    (&memorystatus_thaw_count_since_boot) ? (unsigned long long)memorystatus_thaw_count_since_boot : 0ULL);
 	}
 	printf("\n");
 

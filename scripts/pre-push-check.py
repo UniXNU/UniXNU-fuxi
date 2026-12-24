@@ -131,8 +131,21 @@ def check_configs():
     series_text = (DEVICE / 'patches/xnu/series').read_text()
     if 'fuxi-owner-skip-launch-constraints.patch' in series_text or (DEVICE / 'patches/xnu/fuxi-owner-skip-launch-constraints.patch').exists():
         raise CheckFailure('fuxi-owner-skip-launch-constraints.patch duplicates UniXNU zzyc-owner-skip-launch-constraints.patch')
+    if 'fuxi-swapin-io-priority.patch' not in series_text.splitlines():
+        raise CheckFailure('patches/xnu/series must include fuxi-swapin-io-priority.patch for Freezer thaw I/O priority')
+    if board.get('adt', {}).get('defaults', {}).get('u32', {}).get('kern.vm_compressor') != 32:
+        raise CheckFailure('board.toml [adt.defaults.u32] must set kern.vm_compressor = 32 (VM_PAGER_FREEZER_WITH_SWAP)')
+    if any(arg.startswith('vm_compressor=2') for arg in kernel_args):
+        raise CheckFailure('board.toml kernel_args must not force vm_compressor=2 (disables iOS Memory Freezer)')
     watchdog_policy = (DEVICE / 'package/BootWatchdogPolicy.c').read_text()
     joined_policy = re.sub(r'"\s*"', '', watchdog_policy)
+    if 'vm_compressor=2' in joined_policy:
+        raise CheckFailure('BootWatchdogPolicy.c must not force vm_compressor=2 (disables iOS Memory Freezer)')
+    if '/private/var/vm' not in watchdog_policy:
+        raise CheckFailure('BootWatchdogPolicy.c must ensure /private/var/vm exists for iOS Memory Freezer swapfiles')
+    data_seed = (DEVICE / 'scripts/prepare-fuxi-data-seed.py').read_text()
+    if "'vm'" not in data_seed:
+        raise CheckFailure('scripts/prepare-fuxi-data-seed.py must seed /private/var/vm directory')
     for required_builtin in ('acm_fastsim=1', 'exec-env=iconservicesagent:CI_ENABLE_MPS=0', 'ci-mps=0', 'no-lc=1', 'gpu-owned-coherent=1', 'log=1'):
         if required_builtin not in joined_policy:
             raise CheckFailure(f'BootWatchdogPolicy.c missing built-in switch: {required_builtin}')

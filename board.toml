@@ -166,7 +166,7 @@ text_fixups = [
 # Static switches (owner-staged-apps, owner-dataprotect, uefi-watchdog, timebase-user, cs-lazy,
 # armcpu-edge, boot-payload-release, thermal, thermal-ms, thermal-level, cpufreq-boost, board-clock,
 # gpu-pool, platform-sleep, gop-timed-present, kernel_stack_pages, gpu-owned-coherent,
-# disable-watchdogd, offline-legacy-cpu-present, sheng-video, vm_compressor, lite, vmm-hide,
+# disable-watchdogd, offline-legacy-cpu-present, sheng-video, lite, vmm-hide,
 # disable-jobs) are built-in arguments of package/BootWatchdogPolicy.c so this command line
 # stays cleanly under 1000 bytes.
 kernel_args = [
@@ -288,6 +288,8 @@ kernel-ctrr-to-be-enabled = 0
 vmm-present = 1
 sleep-disabled = 1
 "kern.maxvnodes" = 66560
+# Stock V57AP /defaults VM_PAGER_FREEZER_WITH_SWAP (0x20); overridable via boot-arg vm_compressor=.
+"kern.vm_compressor" = 32
 
 [adt.product.string]
 model = "V57AP"

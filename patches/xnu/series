@@ -32,3 +32,4 @@ fuxi-window-memory-excluded-ranges.patch
 fuxi-memwired-booter-size-accounting.patch
 host-vm-stats-count-ratelimit.patch
 fuxi-rootvnode-union-refcount.patch
+fuxi-swapin-io-priority.patch

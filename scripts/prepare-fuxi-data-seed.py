@@ -152,13 +152,14 @@ def main() -> None:
                             elif src.is_file():
                                 shutil.copy2(src, dst)
                     for name in (
-                        'keybags', 'keybags/backup', 'mobile/tmp', 'tmp', 'run',
+                        'keybags', 'keybags/backup', 'mobile/tmp', 'tmp', 'run', 'vm',
                         'wireless', 'wireless/baseband_data', 'wireless/Library',
                         'containers/Bundle', 'containers/Data/System',
                         'containers/Shared/SystemGroup', 'containers/Temp',
                     ):
                         (data_mount / name).mkdir(parents=True, exist_ok=True)
                     (data_mount / 'tmp').chmod(0o1777)
+                    (data_mount / 'vm').chmod(0o755)
                     if args.skip_setup:
                         merge(data_mount, 'mobile', 'com.apple.purplebuddy', dict(
                             SetupDone=True, SetupFinishedAllSteps=True, SetupVersion=11, daemonizeNeedsToRun=False))
