@@ -725,7 +725,8 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
             if (&native_gpu_ifpc) {
                 uint32_t ao[3] = {}, pre[26] = {};
                 if (&native_gpu_ao_diag) native_gpu_ao_diag(ao);
-                if (&native_adreno_preempt_stats) (void)native_adreno_preempt_stats(pre);
+                if (&native_adreno_preempt_stats && (native_gpu_ifpc[2] & 3u) == 0u)
+                    (void)native_adreno_preempt_stats(pre);
                 printf("[fuxi-snap-ifpc t=%us] st=%u/%x off=%u/%u fw=%u/%u/%u/%u flt=%u/%x rst=%u/%u pre=%u/%u/%u/%u ao=%x/%x/%x msk=%u\n",
                        sec, native_gpu_ifpc[1], native_gpu_ifpc[2],
                        native_gpu_ifpc[3], native_gpu_ifpc[4],
