@@ -173,7 +173,6 @@ kernel_args = [
   "-v",
   "debug=0x14e",
   "kt_fixed_zones=120",
-  "-no_slto_panic",
   "use_contiguous_hint=0",
   "native-source-storage=1",
   "native-ufs-root=1",

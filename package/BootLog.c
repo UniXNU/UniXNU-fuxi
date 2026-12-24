@@ -47,10 +47,16 @@ extern volatile int32_t native_appsync_sb_status __attribute__((weak_import));
 extern volatile uint32_t native_wifi_aspm[6] __attribute__((weak_import));
 extern volatile int32_t boot_reset_wdt_stats[4] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_ifpc[12] __attribute__((weak_import));
+extern volatile uint32_t native_gpu_dcvs[15] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_fault_irq[8] __attribute__((weak_import));
 extern uint32_t native_gpu_restart[4] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_irq_masked __attribute__((weak_import));
 extern volatile uint32_t armcpu_irq_drain_most __attribute__((weak_import));
+extern volatile uint64_t armcpu_spi_storm_count __attribute__((weak_import));
+extern volatile uint32_t armcpu_spi_storm_id __attribute__((weak_import));
+
+/* Panic text + 24-frame LR trace populated by UniXNU xnu-panic-screen.c (-DPANIC_TEXT). */
+char boot_progress_panic_text[2048];
 
 enum {
     kLogBlock = 4096u,
@@ -92,6 +98,9 @@ struct fuxi_ufs_log_hdr {
     uint32_t gpu_fault_diag[4]; /* flt_cnt, flt_st, rst_cnt, rst_step */
     uint32_t gpu_irq_masked;
     uint32_t armcpu_irq_drain;
+    uint32_t gpu_dcvs[3];       /* level, changes, failed_votes */
+    uint32_t armcpu_spi_storm[2]; /* storm_count, last_storm_intid */
+    char panic_text[2048];      /* boot_progress_panic_text snapshot */
 };
 _Static_assert(sizeof(struct fuxi_ufs_log_hdr) <= kLogBlock, "FXUFSLOG header exceeds 1 block");
 
@@ -358,6 +367,17 @@ static void boot_log_flush_round(void) {
     }
     h->gpu_irq_masked = &native_gpu_irq_masked ? native_gpu_irq_masked : 0u;
     h->armcpu_irq_drain = &armcpu_irq_drain_most ? armcpu_irq_drain_most : 0u;
+    if (&native_gpu_dcvs) {
+        h->gpu_dcvs[0] = native_gpu_dcvs[1];
+        h->gpu_dcvs[1] = native_gpu_dcvs[2];
+        h->gpu_dcvs[2] = native_gpu_dcvs[3];
+    }
+    if (&armcpu_spi_storm_count) h->armcpu_spi_storm[0] = (uint32_t)armcpu_spi_storm_count;
+    if (&armcpu_spi_storm_id) h->armcpu_spi_storm[1] = armcpu_spi_storm_id;
+    if (boot_progress_panic_text[0]) {
+        memcpy(h->panic_text, boot_progress_panic_text, sizeof(h->panic_text));
+        h->panic_text[sizeof(h->panic_text) - 1u] = '\0';
+    }
 
     if (native_ufs_log_write(0u, 1u, gHdr) && native_ufs_log_sync()) {
         boot_log_rounds++;
@@ -382,10 +402,15 @@ static void fuxi_boot_log_thread(void *arg, wait_result_t wr) {
     if (!freq) freq = 19200000ULL;
     const uint64_t startTicks = fuxi_log_ticks();
     int resetLogged = 0;
+    int panicLogged = 0;
     int cleanTried = 0;
     int hardTried = 0;
     for (;;) {
         if (__atomic_load_n(&gPanicked, __ATOMIC_ACQUIRE)) return;
+        if (!panicLogged && boot_progress_panic_text[0]) {
+            panicLogged = 1;
+            printf("[fuxi-panic] %.2047s\n", boot_progress_panic_text);
+        }
         boot_log_flush_round();
         if (boot_log_state == 2u) return;
         if (!resetLogged && boot_log_rounds >= 1u && gResetProbeText[0]) {
@@ -417,7 +442,10 @@ static void fuxi_boot_log_thread(void *arg, wait_result_t wr) {
                 }
             }
         }
-        IOSleep(kLogPeriodMs);
+        for (unsigned tick = 0; tick < 10u; ++tick) {
+            IOSleep(kLogPeriodMs / 10u);
+            if (!panicLogged && boot_progress_panic_text[0]) break;
+        }
     }
 }
 
@@ -459,6 +487,10 @@ void boot_log_panic_flush(void) {
         h->msg_size = (uint32_t)msg_size;
         h->msg_bufx = (uint32_t)msg_bufx;
         h->msg_wraps = gWraps;
+        if (boot_progress_panic_text[0]) {
+            memcpy(h->panic_text, boot_progress_panic_text, sizeof(h->panic_text));
+            h->panic_text[sizeof(h->panic_text) - 1u] = '\0';
+        }
         (void)native_ufs_log_write(0u, 1u, gHdr);
         (void)native_ufs_log_sync();
     }

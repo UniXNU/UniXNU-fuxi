@@ -1155,7 +1155,10 @@ void gpuIrq(void *) {
         return;
     }
     const uint32_t status = rawStatus & 0x33d283c2u;
-    if (rawStatus) gpuWr(A740_RBBM_INT_CLEAR_CMD, rawStatus);
+    if (rawStatus) {
+        gpuWr(A740_RBBM_INT_CLEAR_CMD, rawStatus);
+        ifpcBarrier(nullptr);
+    }
     if (status) {
         gBlockedIrqStreak = 0u;
         gIrqEmpty = 0u;
@@ -1163,6 +1166,7 @@ void gpuIrq(void *) {
         gIrqEmpty = gIrqEmpty + 1u;
         if (gIrqEmpty >= 64u) {
             gpuWr(A740_RBBM_INT_0_MASK, 0u);
+            ifpcBarrier(nullptr);
             if (ifpc) (void)ifpcKeepaliveRelease();
             recordFaultIrqBlocked(0xdead0005u);
             return;
@@ -1188,6 +1192,7 @@ void gpuIrq(void *) {
         native_gpu_fault_irq[7] = m0 ? m0[1] : 0u;
         __asm__ volatile("dsb sy" ::: "memory");
         gpuWr(A740_RBBM_INT_0_MASK, 0x33d283c2u & ~kGpuFaultIrqMask);
+        ifpcBarrier(nullptr);
         if (gFaultLogCall) thread_call_enter(gFaultLogCall);
     }
     // The CP finished a context switch (RBBM_INT_0_MASK bit 8, CP_SW, as a6xx_irq's a6xx_preempt_irq): the driver gives the ring the

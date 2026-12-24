@@ -363,6 +363,7 @@ static inline int sheng_gpu_ifpc_keepalive_release(
     const uint32_t next_ref = ref - 1u;
     int rc = 0;
     if (next_ref == 0u) {
+        ops->base->barrier(cookie);
         if (ops->write_gmu(cookie, SHENG_GMU_REG_KEEPALIVE, 0u) != 0) {
             rc = -2;
         } else {
