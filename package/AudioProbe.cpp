@@ -65,9 +65,9 @@ constexpr uint32_t kChannels = 2u;
 constexpr uint32_t kPeriodFrames = 480u;                  // 10 ms @ 48 kHz
 constexpr uint32_t kPeriodBytes = kPeriodFrames * kChannels * 2u;
 constexpr uint32_t kReadLagFrames = 1440u;                // 30 ms steady read lag behind CoreAudio write frontier
-constexpr uint32_t kSlots = 8u;
+constexpr uint32_t kSlots = 12u;
 constexpr uint32_t kBufferBytes = 64u * 1024u;
-constexpr uint32_t kInFlight = 4u;
+constexpr uint32_t kInFlight = 6u;
 constexpr uint32_t kKeepMs = 5000u;
 constexpr uint32_t kCapBytes = kPeriodFrames * 2u;
 constexpr uint32_t kCapOffset = 32u * 1024u;
@@ -613,6 +613,7 @@ bool submit(uint64_t n, bool silence, bool fadeIn, bool fadeOut) {
                                 : __atomic_load_n(&gAudio.ioa2->speaker_volume, __ATOMIC_RELAXED))
                              : 0u;
         const uint32_t volQ15 = gAudio.ioa2 ? native_ioa2_volume_q15(vol) : 0u;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
         qcom_fuxi_audio_render_period(&gAudio.rt, ring, ringCh, NATIVE_IOA2_RING_FRAMES,
                                       gAudio.readPos, volQ15, period, kPeriodFrames);
         if (!silence && voiceIdle) {
@@ -670,16 +671,26 @@ void pumpOutput(bool wantAudio) {
         }
         const uint64_t submitHost = (gAudio.inFlight + 1u == kInFlight && gAudio.lastWriteDoneHost)
             ? gAudio.lastWriteDoneHost : mach_absolute_time();
+        const uint64_t elapsed = framesSinceAnchor(gAudio.outAnchorHost, submitHost);
         if (!gAudio.dmaLatched) {
-            const uint64_t elapsed = framesSinceAnchor(gAudio.outAnchorHost, submitHost);
             if (elapsed < kReadLagFrames || (gAudio.pacedStreak < 2u && elapsed < 19200u)) {
                 if (!submit(gAudio.next, true, false, false)) break;
                 gAudio.next++;
                 continue;
             }
-            gAudio.readPos = elapsed - kReadLagFrames;
+            // Latch from frame 0 for fresh streams so short UI clicks/swipes keep their attack.
+            gAudio.readPos = (elapsed <= kReadLagFrames + 960u) ? 0ULL : (elapsed - kReadLagFrames);
             gAudio.dmaLatched = true;
             gAudio.fadeInPending = true;
+        } else if (elapsed > kReadLagFrames) {
+            // Bounded drift resync: recover cleanly after any transient >40 ms DSP/CPU stall.
+            const uint64_t targetPos = elapsed - kReadLagFrames;
+            const uint64_t drift = (targetPos >= gAudio.readPos)
+                ? (targetPos - gAudio.readPos) : (gAudio.readPos - targetPos);
+            if (drift > 1920ULL) {
+                gAudio.readPos = targetPos;
+                gAudio.fadeInPending = true;
+            }
         }
         if (!submit(gAudio.next, false, gAudio.fadeInPending, false)) break;
         gAudio.fadeInPending = false;
@@ -795,7 +806,6 @@ void handle(const ArAnswer &a, uint64_t rxHost) {
         if (gAudio.running) {
             pumpOutput(gAudio.wantOutput);
         }
-        if (gAudio.running && !gAudio.statusRead && gAudio.done - gAudio.first == 10) { readAmpStatus(); gAudio.statusRead = true; }
     } else if (a.opcode == AR_OP_READ_DONE) {
         captured(a, rxHost);
     } else if (a.opcode == GPR_OP_BASIC_RESULT && a.status) {
@@ -1129,6 +1139,7 @@ bool publishPureKernelAudio() {
         native_ioa2_config_set_slew_19_2mhz(&cfg);
     }
     cfg.out_safety_frames = 192u;
+    cfg.out_latency_frames = kReadLagFrames + kInFlight * kPeriodFrames;
     cfg.initial_route = NATIVE_IOA2_ROUTE_SPEAKER;
     cfg.endpoint_mask = NATIVE_IOA2_EP_SPEAKER | NATIVE_IOA2_EP_RECEIVER |
                         (gAudio.micReady ? NATIVE_IOA2_EP_MIC : 0u);
@@ -1186,9 +1197,17 @@ void serve() {
                 if (gAudio.running) pumpOutput(false);
             } else if (gAudio.running && !gAudio.stopAsked) {
                 gAudio.stopAsked = nowMs();
+                if (!gAudio.statusRead && gAudio.done - gAudio.first >= 10u) {
+                    readAmpStatus();
+                    gAudio.statusRead = true;
+                }
                 pumpOutput(false);
             } else if (gAudio.running && nowMs() - gAudio.stopAsked >= kKeepMs) {
                 gAudio.stopAsked = 0;
+                if (!gAudio.statusRead) {
+                    readAmpStatus();
+                    gAudio.statusRead = true;
+                }
                 stopOutput();
             } else if (gAudio.running) {
                 pumpOutput(false);
@@ -1199,7 +1218,10 @@ void serve() {
         }
         ArAnswer a;
         uint64_t rxHost = 0;
-        if (nextAnswer(a, (gAudio.running || gAudio.capturing) ? 10 : 50, &seenWake, &rxHost)) handle(a, rxHost);
+        if (nextAnswer(a, (gAudio.running || gAudio.capturing) ? 10 : 50, &seenWake, &rxHost)) {
+            handle(a, rxHost);
+            while (nextAnswer(a, 0, &seenWake, &rxHost)) handle(a, rxHost);
+        }
     }
 }
 
@@ -1315,6 +1337,6 @@ extern "C" void sheng_audio_probe(void) {
     gAudio.ringLock = IOSimpleLockAlloc();
     if (!gAudio.lock || !gAudio.ringLock) { fail(2); return; }
     thread_t thread = nullptr;
-    if (kernel_thread_start_priority(audioThread, nullptr, MAXPRI_KERNEL - 3, &thread) != KERN_SUCCESS) { fail(3); return; }
+    if (kernel_thread_start_priority(audioThread, nullptr, MAXPRI_KERNEL, &thread) != KERN_SUCCESS) { fail(3); return; }
     thread_deallocate(thread);
 }

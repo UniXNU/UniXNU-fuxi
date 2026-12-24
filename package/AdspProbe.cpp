@@ -524,22 +524,28 @@ void noteChannel(const ShengAdspChannel &c, int rc, uint32_t length) {
     native_adsp_audio[6] = largest;
 }
 void pumpSends() {
-    for (unsigned i = 0; i < gClientCount; ++i) {
-        ShengAdspChannel &c = gClients[i];
-        if (!c.glink || !c.glink->up) continue;
-        for (;;) {
-            IOLockLock(gClientLock);
-            if (!c.count) {IOLockUnlock(gClientLock); break;}
-            Message *m = &c.queue[c.head];
-            IOLockUnlock(gClientLock);
-            // Only this thread takes messages off the queue, so m stays valid while the lock is dropped for the send.
-            const int rc = qcom_glink_send(&gGlink, c.glink, m->data, m->length);
-            noteChannel(c, rc, m->length);
-            if (rc != QcomGlinkOk) break;
-            IOLockLock(gClientLock);
-            c.head = (c.head + 1) % kQueue;
-            c.count--;
-            IOLockUnlock(gClientLock);
+    // Prioritize audio GPR (adsp_apps) ahead of high-rate sensor FastRPC traffic so audio
+    // packets are never queued behind 120-150 msg/s sensor bursts.
+    for (unsigned pass = 0; pass < 2u; ++pass) {
+        for (unsigned i = 0; i < gClientCount; ++i) {
+            ShengAdspChannel &c = gClients[i];
+            const bool isAudio = (strcmp(c.name, "adsp_apps") == 0);
+            if ((pass == 0u) != isAudio) continue;
+            if (!c.glink || !c.glink->up) continue;
+            for (;;) {
+                IOLockLock(gClientLock);
+                if (!c.count) {IOLockUnlock(gClientLock); break;}
+                Message *m = &c.queue[c.head];
+                IOLockUnlock(gClientLock);
+                // Only this thread takes messages off the queue, so m stays valid while the lock is dropped for the send.
+                const int rc = qcom_glink_send(&gGlink, c.glink, m->data, m->length);
+                noteChannel(c, rc, m->length);
+                if (rc != QcomGlinkOk) break;
+                IOLockLock(gClientLock);
+                c.head = (c.head + 1) % kQueue;
+                c.count--;
+                IOLockUnlock(gClientLock);
+            }
         }
     }
 }
@@ -942,7 +948,7 @@ extern "C" void sheng_adsp_probe(void) {
     gClientLock = IOLockAlloc();
     if (gClientLock && mode >= 2) sheng_qrtr_start();  // the router link registers before the DSP can open it
     thread_t thread = nullptr;
-    if (!gClientLock || kernel_thread_start_priority(adspThread, nullptr, MAXPRI_KERNEL - 3, &thread) != KERN_SUCCESS) {fail(StMapped, -7); return;}
+    if (!gClientLock || kernel_thread_start_priority(adspThread, nullptr, MAXPRI_KERNEL, &thread) != KERN_SUCCESS) {fail(StMapped, -7); return;}
     thread_deallocate(thread);
     if (mode >= 2) {
         thread_t logThread = nullptr;
