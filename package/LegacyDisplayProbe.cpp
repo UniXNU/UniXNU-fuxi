@@ -746,7 +746,7 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                (int)native_wifi_mhi[0], native_wifi_mhi[1], native_wifi_mhi[3], native_wifi_mhi[4], native_wifi_mhi[5],
                native_wifi_mhi[6], native_wifi_mhi[7], native_wifi_mhi[8]);
         const volatile uint32_t *d = native_legacy_direct;
-        printf("[fuxi-snap-io t=%us] touch n=%u raw=(%d,%d) hid=%u irq=%u/%u | dpu flips=%u fence=%u(max=%uus to=%u slow=%u) | hap=%d(%d+%d/%d) | bl=%d(pwr=%u dbv=%d tx=%d/%d rc=%d)\n",
+        printf("[fuxi-snap-io t=%us] touch n=%u raw=(%d,%d) hid=%u irq=%u/%u | dpu flips=%u fence=%u(max=%uus to=%u slow=%u) | hap=%d(%d+%d/%d) | bl=%d(pwr=%u dbv=%d tx=%d/%d rc=%d mdp=%dus st0=%x)\n",
                sec, native_touch_contacts, native_touch_last_x, native_touch_last_y,
                native_touch_hid_reports, native_touch_irq_stats[1], native_touch_irq_stats[2],
                d[0], d[9], d[11], d[12], d[13],
@@ -757,7 +757,9 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                &native_backlight_stats ? (int)native_backlight_stats[2] : -1,
                &native_backlight_stats ? (int)native_backlight_stats[7] : 0,
                &native_backlight_stats ? (int)native_backlight_stats[8] : 0,
-               &native_backlight_stats ? (int)native_backlight_stats[9] : 0);
+               &native_backlight_stats ? (int)native_backlight_stats[9] : 0,
+               &native_backlight_stats ? (int)native_backlight_stats[14] : 0,
+               &native_backlight_stats ? (unsigned)native_backlight_stats[15] : 0u);
         {
             char gbuf[224];
             snprintf(gbuf, sizeof gbuf,
