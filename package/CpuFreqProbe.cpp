@@ -567,6 +567,12 @@ void initMemBcm() {
     if (!gMemBcm.rscMap) return;
     gMemBcm.rscVa = static_cast<uintptr_t>(gMemBcm.rscMap->getVirtualAddress());
     gMemBcm.layout = qcom_rsc_layout(rd32(gMemBcm.rscVa, 0));
+    if (sm8550_apps_smmu_lock && sm8550_apps_smmu_unlock) {
+        AppsSmmuLock tcsInitOwner;
+        if (tcsInitOwner.ready()) {
+            wr32(gMemBcm.rscVa, kRscTcsOffset, rd32(gMemBcm.rscVa, kRscTcsOffset) & ~(1u << kRscSharedTcs));
+        }
+    }
     gMemBcm.ready = true;
 }
 
@@ -673,6 +679,7 @@ bool sendMemBcmTier(uint32_t tier) {
     }
     AppsSmmuLock tcsOwner;
     if (!tcsOwner.ready()) return false;
+    wr32(gMemBcm.rscVa, kRscTcsOffset, rd32(gMemBcm.rscVa, kRscTcsOffset) & ~(1u << kRscSharedTcs));
     QcomRpmhWrite writes[24];
     const unsigned n = qcom_rpmh_active_request(&gMemBcm.layout, kRscSharedTcs, addrs, vals, count, writes, 24);
     if (!n) return false;
