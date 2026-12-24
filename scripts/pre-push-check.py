@@ -111,6 +111,17 @@ def check_configs():
     if profile.get('adt', {}).get('product', {}).get('haptics', {}).get('u32', {}).get('closed-loop') != 1:
         raise CheckFailure('profile.toml must set [adt.product.haptics.u32] closed-loop = 1')
 
+    # Never pre-populate /chosen/boot-manifest-hash in static ADT: VerifiedRoot's
+    # native_owner_publish_boot_manifest() rejects any pre-existing property with EAUTH (80).
+    for cfg_name, cfg in (('board.toml', board), ('profile.toml', profile)):
+        chosen = cfg.get('adt', {}).get('chosen', {})
+        for sub in chosen.values():
+            if isinstance(sub, dict) and 'boot-manifest-hash' in sub:
+                raise CheckFailure(
+                    f'{cfg_name} must not define static /chosen/boot-manifest-hash '
+                    '(collides with VerifiedRoot native_owner_publish_boot_manifest -> EAUTH 80)'
+                )
+
     # Guard against silent PE_builtin_boot_args / no-lc / vmm-hide / UBWC regressions.
     bringup = (DEVICE / 'patches/xnu/fuxi-ios27-bringup.patch').read_text()
     if 'diff --git a/pexpert/gen/bootargs.c b/pexpert/gen/bootargs.c' not in bringup or 'PE_builtin_boot_args' not in bringup:

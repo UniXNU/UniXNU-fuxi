@@ -346,15 +346,6 @@ def build_unsigned_im4m(board_id: int = 0x08, chip_id: int = 0x8150, ecid: int =
     )
 
 
-def _board_boot_manifest_hex(device: Path) -> str:
-    board = tomllib.loads((device / 'board.toml').read_text())
-    raw = board.get('adt', {}).get('chosen', {}).get('bytes', {}).get('boot-manifest-hash', '')
-    cleaned = ''.join(raw.split()).upper()
-    if len(cleaned) != 96 or any(c not in '0123456789ABCDEF' for c in cleaned):
-        raise SystemExit(f'board.toml missing valid 48-byte [adt.chosen.bytes] boot-manifest-hash: {raw!r}')
-    return cleaned
-
-
 def build_cellular_agent(device, work, pagesize):
     bb_dir = device / 'drivers/QcomSdx70Baseband'
     src = bb_dir / 'userspace/QcomCellularAgent.mm'
@@ -403,8 +394,9 @@ def build_cellular_agent(device, work, pagesize):
         '--entitlements', str(ent), str(binary))
     cdhash = verified_cdhash(binary)
 
-    manifest_hex = _board_boot_manifest_hex(device)
-    (bbfw_dir / 'manifest.hex').write_text(manifest_hex + '\n')
+    # Runtime /chosen/boot-manifest-hash is dynamically published by VerifiedRoot
+    # (native_owner_publish_boot_manifest) and read directly by fuxi-cellular from
+    # IODeviceTree:/chosen; stage apticket.der only as an offline IM4M fallback.
     (bbfw_dir / 'apticket.der').write_bytes(build_unsigned_im4m(board_id=0x08, chip_id=0x8150, ecid=1))
 
     plist = {
@@ -421,7 +413,7 @@ def build_cellular_agent(device, work, pagesize):
         'bin_dir': bin_dir,
         'daemons_dir': daemons_dir,
         'bbfw_dir': bbfw_dir,
-        'manifest_hex': manifest_hex,
+        'manifest_source': 'IODeviceTree:/chosen/boot-manifest-hash',
         'cdhash': cdhash,
         'sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
     }
@@ -701,7 +693,7 @@ def main():
             summary['cellular'] = {
                 'cdhash': cell_res['cdhash'],
                 'sha256': cell_res['sha256'],
-                'manifest_hex': cell_res['manifest_hex'],
+                'manifest_source': cell_res['manifest_source'],
             }
 
         # 5. Wi-Fi userspace + merged 16 KiB-signed OS xpc/launchd.plist containing ALL owner daemons.

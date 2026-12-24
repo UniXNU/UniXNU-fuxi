@@ -285,10 +285,6 @@ boot_partition_bytes = 201326592
 kernel-ctrr-to-be-enabled = 0
 "coachz-baseband" = 1
 
-[adt.chosen.bytes]
-# 48-byte preboot manifest key for V57AP Baseband/Mav25 + System/Library/Caches/apticket.der.
-"boot-manifest-hash" = "46555849494f5332375635374241534542414e4400000000000000000000000000000000000000000000000000000001"
-
 [adt.defaults.u32]
 vmm-present = 1
 sleep-disabled = 1
