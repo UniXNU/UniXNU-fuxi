@@ -35,6 +35,7 @@
 /* GMU core register dword offsets (a6xx_gmu.xml, A6XX-A7XX). */
 #define SHENG_GMU_REG_KEEPALIVE 0x1f8c3u
 #define SHENG_GMU_REG_GX_STATUS 0x1f8d0u
+#define SHENG_GMU_REG_CX_BUSY_STATUS 0x23b0cu
 #define SHENG_GMU_REG_AO_AHB_FENCE_CTRL 0x23b10u
 #define SHENG_GMU_REG_AHB_FENCE_STATUS 0x23b13u
 #define SHENG_GMU_REG_AHB_FENCE_STATUS_CLR 0x23b14u
@@ -200,13 +201,14 @@ static inline int sheng_gpu_ifpc_fenced_write(
 }
 
 /* Mainline Linux a6xx_gpu.c irq_poll_fence(): after asserting GMU_GMU_PWR_COL_KEEPALIVE=1,
- * wait up to 100 us (1 us steps) for GMU_AO_AHB_FENCE_CTRL to read 0 before touching GX MMIO. */
+ * wait up to 500 us (1 us steps) for GMU_AO_AHB_FENCE_CTRL to read 0 before touching GX MMIO
+ * (A740 GMU IFPC wake/unfence takes ~200-400 us). */
 static inline int sheng_gpu_ifpc_irq_poll_fence(
     const struct sheng_gpu_ifpc_ops *ops,
     void *cookie)
 {
     if (!ops || !ops->read_gmu || !ops->delay_us) return -1;
-    for (unsigned poll = 0; poll < 100u; ++poll) {
+    for (unsigned poll = 0; poll < 500u; ++poll) {
         uint32_t ctrl = 0;
         if (ops->read_gmu(cookie, SHENG_GMU_REG_AO_AHB_FENCE_CTRL, &ctrl) != 0) return -2;
         if (ctrl == 0u) return 0;
@@ -505,6 +507,69 @@ static inline int sheng_gpu_ifpc_fenced_mmio(
     if (oob_held && ops->oob_release) ops->oob_release(cookie, did_set_oob);
     (void)sheng_gpu_ifpc_keepalive_release(ops, cookie, ka);
     return rc;
+}
+
+/* IFPC-safe fenced write for CP_RB_WPTR (drop_mask=0x1) and preemption trigger regs
+ * 0x8a0..0x8d2 (drop_mask=0x2):
+ *   1) Issue fenced GX write + barrier.
+ *   2) Read BOTH GMU_AHB_FENCE_STATUS (0x23b13) and GMU_AO_AHB_FENCE_CTRL (0x23b10).
+ *   3) Succeed ONLY when (status & drop_mask) == 0 AND fence_ctrl == 0.
+ *   4) If dropped (triggering GMU's ~200-400 us IFPC wake), poll AO_AHB_FENCE_CTRL up to
+ *      500 us until GMU opens the fence (0), ONLY THEN clear drop_mask in
+ *      GMU_AHB_FENCE_STATUS_CLR (0x23b14), and retry the write. */
+static inline int sheng_gpu_ifpc_fenced_write_safe(
+    const struct sheng_gpu_ifpc_guard_ops *ops,
+    void *cookie,
+    uint32_t reg,
+    uint32_t value,
+    uint32_t drop_mask,
+    uint32_t *retries_out)
+{
+    uint32_t retries = 0;
+    if (retries_out) *retries_out = 0;
+    if (!ops || !ops->base || !ops->base->write_gpu || !ops->base->read_gmu ||
+        !ops->base->barrier || !ops->base->delay_us || !ops->write_gmu || !drop_mask) {
+        return -1;
+    }
+
+    for (unsigned attempt = 0; attempt < 200u; ++attempt) {
+        if (ops->base->write_gpu(cookie, reg, value) != 0) {
+            if (retries_out) *retries_out = retries;
+            return -2;
+        }
+        ops->base->barrier(cookie);
+
+        uint32_t status = 0u, fence_ctrl = 0u;
+        if (ops->base->read_gmu(cookie, SHENG_GMU_REG_AHB_FENCE_STATUS, &status) != 0 ||
+            ops->base->read_gmu(cookie, SHENG_GMU_REG_AO_AHB_FENCE_CTRL, &fence_ctrl) != 0) {
+            if (retries_out) *retries_out = retries;
+            return -2;
+        }
+        if ((status & drop_mask) == 0u && fence_ctrl == 0u) {
+            if (retries_out) *retries_out = retries;
+            return 0;
+        }
+
+        ++retries;
+        for (unsigned poll = 0; poll < 50u && fence_ctrl != 0u; ++poll) {
+            ops->base->delay_us(cookie, 10u);
+            if (ops->base->read_gmu(cookie, SHENG_GMU_REG_AO_AHB_FENCE_CTRL, &fence_ctrl) != 0) {
+                if (retries_out) *retries_out = retries;
+                return -2;
+            }
+        }
+        if (fence_ctrl == 0u) {
+            if (ops->write_gmu(cookie, SHENG_GMU_REG_AHB_FENCE_STATUS_CLR, drop_mask) != 0) {
+                if (retries_out) *retries_out = retries;
+                return -2;
+            }
+            ops->base->barrier(cookie);
+        } else {
+            ops->base->delay_us(cookie, 10u);
+        }
+    }
+    if (retries_out) *retries_out = retries;
+    return -3;
 }
 
 /* IFPC-safe GX register read (fails closed with *value_out = 0 and returns <0 on wake failure). */

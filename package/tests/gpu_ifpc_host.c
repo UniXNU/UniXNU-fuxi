@@ -17,6 +17,10 @@ struct mock_gpu {
     unsigned oob_acquires;
     unsigned oob_releases;
     unsigned ahb_clears;
+    uint32_t last_ahb_clear_mask;
+    unsigned clear_while_fenced;
+    unsigned fence_open_after_polls;
+    unsigned fence_polls;
     unsigned gpu_reads;
     unsigned gpu_writes;
     unsigned keepalive_ons;
@@ -27,8 +31,13 @@ static int mock_read_gmu(void *cookie, uint32_t reg, uint32_t *out) {
     struct mock_gpu *m = (struct mock_gpu *)cookie;
     if (reg == SHENG_GMU_REG_GX_STATUS) *out = m->gx_status;
     else if (reg == SHENG_GMU_REG_AHB_FENCE_STATUS) *out = m->ahb_status;
-    else if (reg == SHENG_GMU_REG_AO_AHB_FENCE_CTRL) *out = m->fence_ctrl;
-    else *out = 0u;
+    else if (reg == SHENG_GMU_REG_AO_AHB_FENCE_CTRL) {
+        if (m->fence_open_after_polls > 0u) {
+            m->fence_polls++;
+            if (m->fence_polls >= m->fence_open_after_polls) m->fence_ctrl = 0u;
+        }
+        *out = m->fence_ctrl;
+    } else *out = 0u;
     return 0;
 }
 
@@ -39,6 +48,8 @@ static int mock_write_gmu(void *cookie, uint32_t reg, uint32_t val) {
         if (val) m->keepalive_ons++;
         else m->keepalive_offs++;
     } else if (reg == SHENG_GMU_REG_AHB_FENCE_STATUS_CLR) {
+        if (m->fence_ctrl != 0u) m->clear_while_fenced++;
+        m->last_ahb_clear_mask = val;
         m->ahb_status &= ~val;
         m->ahb_clears++;
     }
@@ -178,6 +189,44 @@ int main(void) {
     assert(sheng_gpu_ifpc_should_pause(1u, 1u, 50u, 0, 0, 200000000ull, 1) == 0);
     assert(sheng_gpu_ifpc_should_pause(8u, 1u, 900u, 1, 1, 0, 1) == 0);
 
-    printf("PASS: gpu_ifpc_host (sticky-0x23b13, OOB wake+clear, fail-closed, restart gate, pause hysteresis)\n");
+    /* 6. irq_poll_fence waits up to 500 us (A740 GMU IFPC wake takes ~200-400 us). */
+    {
+        struct mock_gpu m = { .fence_ctrl = 1u, .fence_open_after_polls = 350u };
+        assert(sheng_gpu_ifpc_irq_poll_fence(&base_ops, &m) == 0);
+        assert(m.fence_polls == 350u);
+    }
+
+    /* 7. fenced_write_safe polls AO_AHB_FENCE_CTRL==0 BEFORE clearing ONLY drop_mask in 0x23b14. */
+    {
+        struct mock_gpu m = {
+            .gx_status = 0u,
+            .ahb_status = 0x3u, /* both bit 0 and bit 1 initially set */
+            .fence_ctrl = 1u,
+            .fence_open_after_polls = 25u,
+        };
+        uint32_t retries = 0u;
+        assert(sheng_gpu_ifpc_fenced_write_safe(&guard_ops, &m, 0x0807u, 0x42u, 0x1u, &retries) == 0);
+        assert(retries == 1u);
+        assert(m.clear_while_fenced == 0u);
+        assert(m.last_ahb_clear_mask == 0x1u);
+        assert(m.ahb_status == 0x2u); /* bit 1 untouched */
+        assert(m.gpu_writes == 2u && m.gpu_reg_val == 0x42u);
+    }
+
+    /* 8. Refcounted keepalive across nested load-pause + IRQ holder. */
+    {
+        struct mock_gpu m = {0};
+        sheng_gpu_ifpc_keepalive_t ka = {0};
+        assert(sheng_gpu_ifpc_keepalive_acquire(&guard_ops, &m, &ka) == 0);
+        assert(m.keepalive == 1u && sheng_gpu_ifpc_keepalive_refcount(&ka) == 1u);
+        assert(sheng_gpu_ifpc_keepalive_acquire(&guard_ops, &m, &ka) == 0);
+        assert(m.keepalive == 1u && m.keepalive_ons == 1u && sheng_gpu_ifpc_keepalive_refcount(&ka) == 2u);
+        assert(sheng_gpu_ifpc_keepalive_release(&guard_ops, &m, &ka) == 0);
+        assert(m.keepalive == 1u && m.keepalive_offs == 0u && sheng_gpu_ifpc_keepalive_refcount(&ka) == 1u);
+        assert(sheng_gpu_ifpc_keepalive_release(&guard_ops, &m, &ka) == 0);
+        assert(m.keepalive == 0u && m.keepalive_offs == 1u && sheng_gpu_ifpc_keepalive_refcount(&ka) == 0u);
+    }
+
+    printf("PASS: gpu_ifpc_host (sticky-0x23b13, OOB wake+clear, fail-closed, restart gate, 500us poll, fenced_write_safe, nested KA)\n");
     return 0;
 }
