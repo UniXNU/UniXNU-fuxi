@@ -224,6 +224,7 @@ def check_host_tests():
             ('wifi_protocol_host', [tests_dir / 'wifi_protocol_host.cpp'], ['-I', pkg]),
             ('wifi_state_machine_host', [tests_dir / 'wifi_state_machine_host.cpp'], ['-I', pkg]),
             ('wifi_awdl_host', [tests_dir / 'wifi_awdl_host.cpp'], ['-I', pkg, '-I', tests_dir / 'awdl_stub']),
+            ('fuxi_uvc_proto_host', [tests_dir / 'fuxi_uvc_proto_host.cpp'], ['-I', pkg]),
         ]
         for name, srcs, flags in cpp_tests:
             exe = tmp / name

@@ -33,6 +33,8 @@ extern "C" int fuxi_touch_sleep_should_wake(void) __attribute__((weak_import));
 extern "C" int fuxi_sensors_sleep_should_wake(void) __attribute__((weak_import));
 
 extern "C" void qcom_dsi_backlight_display_power(bool on) __attribute__((weak_import));
+extern "C" void qcom_pmic_flash_sleep_quiesce(void) __attribute__((weak_import));
+extern "C" void qcom_camera_idle(void) __attribute__((weak_import));
 extern "C" void sheng_wifi_awdl_sleep_quiesce(void) __attribute__((weak_import));
 extern "C" void sheng_wifi_sleep_radio(int sleeping) __attribute__((weak_import));
 extern "C" void sheng_bt_sleep_resume(void) __attribute__((weak_import));
@@ -158,6 +160,8 @@ IOReturn fuxiSleepWake(void *, void *, natural_t message, IOService *, void *, v
         if (&sheng_cpufreq_sleep_quiesce) sheng_cpufreq_sleep_quiesce();
         if (&sheng_wifi_awdl_sleep_quiesce) sheng_wifi_awdl_sleep_quiesce();
         if (&sheng_wifi_sleep_radio) sheng_wifi_sleep_radio(1);
+        if (&qcom_pmic_flash_sleep_quiesce) qcom_pmic_flash_sleep_quiesce();
+        if (&qcom_camera_idle) qcom_camera_idle();
         if (&qcom_dsi_backlight_display_power) qcom_dsi_backlight_display_power(false);
         sheng_sleep_stats[6] = sheng_sleep_stats[6] + 1;
         break;

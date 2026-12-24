@@ -46,6 +46,7 @@ extern "C" void sheng_board_clock_probe(void) __attribute__((weak_import));
 extern "C" void sheng_video_probe(void) __attribute__((weak_import));
 extern "C" void qcom_dpu9_fuxi_backend_probe(void) __attribute__((weak_import));
 extern "C" void qcom_dsi_backlight_display_power(bool on) __attribute__((weak_import));
+extern "C" void qcom_pmic_flash_set_display_power(bool on) __attribute__((weak_import));
 extern "C" void unixnu_fairplay_pager_init(void) __attribute__((weak_import));
 extern "C" void fuxi_cpufreq_display_power(bool on);
 extern "C" void fuxi_gpu_display_power(bool on);
@@ -108,6 +109,9 @@ extern "C" volatile int32_t native_video_stats[24] __attribute__((weak_import));
 extern "C" volatile int native_vtpv_stats[4] __attribute__((weak_import));
 extern "C" volatile int32_t native_video_alloc[5] __attribute__((weak_import));
 extern "C" char native_video_fw_error[6][200] __attribute__((weak_import));
+extern "C" volatile int32_t native_camera_stats[16] __attribute__((weak_import));
+extern "C" volatile uint32_t native_uvc_stats[8] __attribute__((weak_import));
+extern "C" volatile int32_t native_flash_stats[10] __attribute__((weak_import));
 
 static IOService *pendingLegacyDisplay;
 static IOService *activeGOPPresenter, *activeGOPNub;
@@ -242,6 +246,7 @@ void native_legacy_pm_observed(unsigned stage, IOReturn status, unsigned long or
             const bool on = (ordinal != 0);
             __atomic_store_n(&native_legacy_panel_off, on ? 0u : 1u, __ATOMIC_RELEASE);
             if (&qcom_dsi_backlight_display_power) qcom_dsi_backlight_display_power(on);
+            if (&qcom_pmic_flash_set_display_power) qcom_pmic_flash_set_display_power(on);
             fuxi_cpufreq_display_power(on);
             fuxi_gpu_display_power(on);
             fuxi_wifi_display_power(on);
@@ -772,6 +777,31 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                        &native_vtpv_stats ? native_vtpv_stats[1] : -9,
                        (&native_video_fw_error && native_video_fw_error[0][0]) ? " fwerr=" : "",
                        (&native_video_fw_error && native_video_fw_error[0][0]) ? native_video_fw_error[0] : "");
+            }
+            if (&native_camera_stats || &native_uvc_stats || &native_flash_stats) {
+                printf("[fuxi-cam t=%us] cam=%d/%d/%d/%d id=%#x/%#x err=%d | uvc=%u p=%u d=%u ep=%u c=%u pr=%u/%u f=%u | flash=%d ppid=%#x apid=%d lvl=%d ma=%d st=%#x\n",
+                       sec,
+                       &native_camera_stats ? (int)native_camera_stats[0] : -1,
+                       &native_camera_stats ? (int)native_camera_stats[3] : -1,
+                       &native_camera_stats ? (int)native_camera_stats[5] : -1,
+                       &native_camera_stats ? (int)native_camera_stats[7] : -1,
+                       &native_camera_stats ? (unsigned)native_camera_stats[4] : 0u,
+                       &native_camera_stats ? (unsigned)native_camera_stats[6] : 0u,
+                       &native_camera_stats ? (int)native_camera_stats[1] : 0,
+                       &native_uvc_stats ? native_uvc_stats[0] : 0u,
+                       &native_uvc_stats ? native_uvc_stats[1] : 0u,
+                       &native_uvc_stats ? native_uvc_stats[2] : 0u,
+                       &native_uvc_stats ? native_uvc_stats[3] : 0u,
+                       &native_uvc_stats ? native_uvc_stats[4] : 0u,
+                       &native_uvc_stats ? native_uvc_stats[5] : 0u,
+                       &native_uvc_stats ? native_uvc_stats[6] : 0u,
+                       &native_uvc_stats ? native_uvc_stats[7] : 0u,
+                       &native_flash_stats ? (int)native_flash_stats[0] : -1,
+                       &native_flash_stats ? (unsigned)native_flash_stats[1] : 0u,
+                       &native_flash_stats ? (int)native_flash_stats[2] : -1,
+                       &native_flash_stats ? (int)native_flash_stats[5] : 0,
+                       &native_flash_stats ? (int)(native_flash_stats[6] / 1000) : 0,
+                       &native_flash_stats ? (unsigned)native_flash_stats[9] : 0u);
             }
         }
         IOSleep(interval * 1000u);

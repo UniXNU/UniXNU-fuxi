@@ -405,6 +405,12 @@ def main():
                         extra=[*pmic_inc, '-I', haptics_dir], is_cpp=True)
     compile_from_record(cxx_rec, flash_dir / 'FuxiFlashProbe.cpp', OUT / 'FuxiFlashProbe.o',
                         extra=[*pmic_inc, '-I', flash_dir], is_cpp=True)
+    compile_from_record(cxx_rec, flash_dir / 'QcomPmicFlashService.cpp', OUT / 'QcomPmicFlashService.o',
+                        extra=[*pmic_inc, '-I', flash_dir], is_cpp=True)
+    strip_mod_init(llvm, OUT / 'QcomPmicFlashService.o', OUT / 'QcomPmicFlashService.late.o',
+                   'QcomPmicFlashService.cpp')
+    compile_from_record(bsd_rec, flash_dir / 'QcomPmicFlashSysctl.c', OUT / 'QcomPmicFlashSysctl.o',
+                        extra=['-I', flash_dir], is_cpp=False)
     compile_from_record(cxx_rec, pkg / 'FuxiSleep.cpp', OUT / 'FuxiSleep.o',
                         extra=['-I', pkg, '-I', fts_dir, '-I', ROOT / 'drivers/ArmCpu'], is_cpp=True)
     compile_from_record(cxx_rec, pkg / 'ShengPowerPolicy.cpp', OUT / 'ShengPowerPolicy.o',
@@ -412,7 +418,8 @@ def main():
     compile_from_record(c_rec, pkg / 'ShengScm.c', OUT / 'ShengScm.o', extra=['-I', pkg], is_cpp=False)
     core_objects += [
         OUT / 'HidInputProbe.o', OUT / 'FuxiTouchProbe.o', OUT / 'FuxiButtonProbe.o',
-        OUT / 'FuxiHapticsProbe.o', OUT / 'FuxiFlashProbe.o', OUT / 'FuxiSleep.o',
+        OUT / 'FuxiHapticsProbe.o', OUT / 'FuxiFlashProbe.o', OUT / 'QcomPmicFlashService.late.o',
+        OUT / 'QcomPmicFlashSysctl.o', OUT / 'FuxiSleep.o',
         OUT / 'ShengPowerPolicy.o', OUT / 'ShengScm.o',
     ]
     for src in (fts_dir / 'FtsProtocol.c', fts_dir / 'FtsTouchCore.c', geni_spi_dir / 'GeniSpi.c', pkg / 'QcomRpmh.c'):
