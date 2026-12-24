@@ -21,6 +21,10 @@ on:
         description: "UniXNU core ref (empty: match this branch if it exists on UniXNU/UniXNU, else main)"
         type: string
         default: ""
+      nativemetal_ref:
+        description: "UniXNU/NativeMetal ref (empty: pinned SHA 349bfcf)"
+        type: string
+        default: ""
       init_data:
         description: "Create a NEW installation Data seed if no saved seed exists"
         type: boolean
@@ -65,6 +69,7 @@ jobs:
         id: refs
         env:
           INPUT_UNIXNU_REF: ${{ inputs.unixnu_ref }}
+          INPUT_NATIVEMETAL_REF: ${{ inputs.nativemetal_ref }}
           BRANCH_NAME: ${{ github.ref_name }}
         run: |
           resolve_ref() {
@@ -81,7 +86,7 @@ jobs:
             fi
           }
           UNIXNU_REF=$(resolve_ref "UniXNU/UniXNU" "$INPUT_UNIXNU_REF")
-          NATIVEMETAL_REF=$(resolve_ref "UniXNU/NativeMetal" "")
+          NATIVEMETAL_REF="${INPUT_NATIVEMETAL_REF:-349bfcfeed21fd55cd4c430c852b0ff76539a725}"
           {
             echo "unixnu_ref=$UNIXNU_REF"
             echo "nativemetal_ref=$NATIVEMETAL_REF"
