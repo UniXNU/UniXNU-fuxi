@@ -244,6 +244,56 @@ static void test_multi_micode(void) {
   assert(s.changes == chg_before + 3u);
 }
 
+static void test_charger_lim_decoupled(void) {
+  struct thermal_level_state s;
+  struct thermal_level_ext_state ext;
+  int32_t groups[THERMAL_GROUPS];
+  uint32_t samples = 0;
+  thermal_level_init(&s);
+  thermal_level_ext_init(&ext);
+  // Cool silicon (42-48 C) and normal battery (39.5 C) while USB-plugged charging hits high BATT_CHG_CTRL_LIM.
+  groups_set(groups, 42000, 45000, 48000, 44000);
+  groups[THERMAL_GROUP_CPUSS] = 46000;
+  groups[THERMAL_GROUP_OTHER] = 43000;
+  struct thermal_level_ext_input in = {39500, THERMAL_NONE, 1000000000ull};
+  const int32_t chg_levels[] = {8, 12, 14, 15};
+  for (unsigned i = 0; i < sizeof(chg_levels) / sizeof(chg_levels[0]); ++i) {
+    in.charger_level = thermal_level_charger_from_stats(chg_levels[i]);
+    in.now_ns += 1000000000ull;
+    assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 0u) == THERMAL_LEVEL_NOMINAL);
+    assert(ext.crossed[THERMAL_LEVEL_EXT_CHG] == 0u);
+    assert(s.level == THERMAL_LEVEL_NOMINAL && s.highest == THERMAL_LEVEL_NOMINAL && s.changes == 0u);
+  }
+  // Physical TSENS (CPU, GPU, CPUSS, OTHER), battery temperature, and xo-therm trips still work 100% while chg_lim=15.
+  in.charger_level = 15;
+  groups[THERMAL_GROUP_GPU] = 90000;
+  assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 0u) == THERMAL_LEVEL_HEAVY);
+  groups[THERMAL_GROUP_GPU] = 44000;
+  assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 0u) == THERMAL_LEVEL_NOMINAL);
+
+  groups[THERMAL_GROUP_CPUSS] = 95000;
+  assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 0u) == THERMAL_LEVEL_HEAVY);
+  groups[THERMAL_GROUP_CPUSS] = 46000;
+  assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 0u) == THERMAL_LEVEL_NOMINAL);
+
+  groups[THERMAL_GROUP_OTHER] = 92000;
+  assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 0u) == THERMAL_LEVEL_HEAVY);
+  groups[THERMAL_GROUP_OTHER] = 43000;
+  assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 0u) == THERMAL_LEVEL_NOMINAL);
+
+  in.batt_mc = 45000;
+  assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 0u) == THERMAL_LEVEL_HEAVY);
+  in.batt_mc = 48000;
+  assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 0u) == THERMAL_LEVEL_TRAPPING);
+  in.batt_mc = 39500;
+  assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 0u) == THERMAL_LEVEL_NOMINAL);
+
+  assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 1u) == THERMAL_LEVEL_TRAPPING);
+  assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 2u) == THERMAL_LEVEL_SLEEPING);
+  assert(thermal_level_step_multi_xo(&s, &ext, groups, 1, ++samples, &in, 0u) == THERMAL_LEVEL_NOMINAL);
+  assert(ext.crossed[THERMAL_LEVEL_EXT_CHG] == 0u);
+}
+
 int main(void) {
   test_input();
   test_levels();
@@ -252,6 +302,7 @@ int main(void) {
   test_use();
   test_row();
   test_multi_micode();
+  test_charger_lim_decoupled();
   printf("thermallevel_host: ok\n");
   return 0;
 }

@@ -42,8 +42,6 @@ extern "C" {
 extern volatile uint32_t native_thermal_info[9];
 extern volatile int32_t native_thermal_now[THERMAL_GROUPS];
 extern volatile int32_t native_battery_stats[16];
-// Weak fallback on boards without a dedicated charger driver ([10] = -1 -> THERMAL_NONE).
-volatile int32_t native_charger_stats[16] __attribute__((weak)) = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1};
 // Weak default (0) so static kernel linking succeeds when no sleep-state publisher is linked;
 // overridden automatically by a strong definition (e.g. ShengSleep.cpp) when present.
 volatile uint32_t sheng_system_sleeping __attribute__((weak)) = 0;
@@ -159,7 +157,8 @@ unsigned currentLevel(bool sampleProbe) {
     thermal_level_ext_input extIn = {THERMAL_NONE, THERMAL_NONE, nowNs};
     extIn.batt_mc = thermal_level_batt_mc_from_stats(
         native_battery_stats[0], native_battery_stats[5], native_battery_stats[4]);
-    extIn.charger_level = thermal_level_charger_from_stats(native_charger_stats[10]);
+    // MiCode parity: BATT_CHG_CTRL_LIM (native_charger_stats[10]) throttles charging current only
+    // via ShengChargeThermal.h; do not feed it into OSThermalPressureLevel.
     const uint32_t xoTier = __atomic_load_n(&native_fuxi_xo_tier, __ATOMIC_ACQUIRE);
     const unsigned level = thermal_level_step_multi_xo(&gLevel, &gExt, groups, sampled, samples, &extIn, xoTier);
     __atomic_store_n(&sheng_thermal_pressure_level, level, __ATOMIC_RELEASE);

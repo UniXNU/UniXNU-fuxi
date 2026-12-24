@@ -227,9 +227,13 @@ static inline unsigned thermal_level_row(char *row, unsigned size, int state, co
     return thermal_put(row, n, size, fmt_other, u->unsupported, u->last_unsupported);
 }
 
-/* Multi-source thermal fusion: extends CPU/GPU die readings with TSENS CPUSS/OTHER, battery pack
- * temperature (native_battery_stats[4], 0.01 C), and charger BmThermalLevel (native_charger_stats[10]),
- * plus sustained critical overtemp admission to THERMAL_LEVEL_SLEEPING (4) and IOPMrootDomain mapping. */
+/* Multi-source thermal fusion: extends CPU/GPU die readings with TSENS CPUSS/OTHER and physical
+ * battery pack temperature (native_battery_stats[4], 0.01 C), plus sustained critical overtemp
+ * admission to THERMAL_LEVEL_SLEEPING (4) and IOPMrootDomain mapping.
+ *
+ * MiCode parity (Xiaomi 13 thermal-normal.conf / kalama-thermal.dtsi): [MONITOR-BAT] /
+ * BATT_CHG_CTRL_LIM (native_charger_stats[10], 0..15) throttles charging current only via
+ * ShengChargeThermal.h and MUST NOT elevate OSThermalPressureLevel. */
 enum {
     THERMAL_LEVEL_EXT_CPUSS = 0,
     THERMAL_LEVEL_EXT_OTHER = 1,
@@ -246,11 +250,10 @@ enum {
 static const struct thermal_level_trip thermal_level_cpuss_trips[THERMAL_LEVEL_TRIPS] SHENG_THERMAL_RO_CONST = {{90000, 2000}, {95000, 2000}, {108000, 2000}};
 static const struct thermal_level_trip thermal_level_other_trips[THERMAL_LEVEL_TRIPS] SHENG_THERMAL_RO_CONST = {{85000, 2000}, {92000, 2000}, {105000, 2000}};
 static const struct thermal_level_trip thermal_level_batt_trips[THERMAL_LEVEL_TRIPS] SHENG_THERMAL_RO_CONST = {{42000, 1500}, {45000, 1500}, {48000, 1500}};
-static const struct thermal_level_trip thermal_level_chg_trips[THERMAL_LEVEL_TRIPS] SHENG_THERMAL_RO_CONST = {{8, 2}, {12, 2}, {15, 2}};
 
 struct thermal_level_ext_input {
     int32_t batt_mc;        /* battery pack temperature in millidegrees C, or THERMAL_NONE */
-    int32_t charger_level;  /* charger BmThermalLevel (>= 0), or THERMAL_NONE (< 0) */
+    int32_t charger_level;  /* telemetry-only: BATT_CHG_CTRL_LIM (charging current only; never drives pressure) */
     uint64_t now_ns;        /* monotonic timestamp in nanoseconds */
 };
 
@@ -301,8 +304,9 @@ static inline uint32_t thermal_level_iopm_warning(unsigned level)
     }
 }
 
-/* Multi-source step: updates base CPU/GPU thermal_level_state plus CPUSS/OTHER/Battery/Charger fusion
- * and sustained critical overtemp (SoC >= 108 C or Battery >= 52 C for >= 3 s -> THERMAL_LEVEL_SLEEPING). */
+/* Multi-source step: updates base CPU/GPU thermal_level_state plus CPUSS/OTHER/Battery fusion
+ * and sustained critical overtemp (SoC >= 108 C or Battery >= 52 C for >= 3 s -> THERMAL_LEVEL_SLEEPING).
+ * Charger BATT_CHG_CTRL_LIM (in->charger_level) is telemetry-only and never elevates thermal pressure. */
 static inline unsigned thermal_level_step_multi(
     struct thermal_level_state *s,
     struct thermal_level_ext_state *ext,
@@ -329,7 +333,7 @@ static inline unsigned thermal_level_step_multi(
     ext->crossed[THERMAL_LEVEL_EXT_CPUSS] = (uint8_t)thermal_level_input(ext->crossed[THERMAL_LEVEL_EXT_CPUSS], cpuss_mc, thermal_level_cpuss_trips);
     ext->crossed[THERMAL_LEVEL_EXT_OTHER] = (uint8_t)thermal_level_input(ext->crossed[THERMAL_LEVEL_EXT_OTHER], other_mc, thermal_level_other_trips);
     ext->crossed[THERMAL_LEVEL_EXT_BATT] = (uint8_t)thermal_level_input(ext->crossed[THERMAL_LEVEL_EXT_BATT], batt_mc, thermal_level_batt_trips);
-    ext->crossed[THERMAL_LEVEL_EXT_CHG] = (uint8_t)thermal_level_input(ext->crossed[THERMAL_LEVEL_EXT_CHG], chg_lvl, thermal_level_chg_trips);
+    ext->crossed[THERMAL_LEVEL_EXT_CHG] = 0u;
 
     for (unsigned i = 0; i < THERMAL_LEVEL_EXT_SOURCES; ++i)
         if (ext->crossed[i] > level) level = ext->crossed[i];
