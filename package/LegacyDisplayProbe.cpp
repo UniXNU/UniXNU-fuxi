@@ -121,6 +121,14 @@ extern "C" volatile int32_t native_video_alloc[5] __attribute__((weak_import));
 extern "C" char native_video_fw_error[6][200] __attribute__((weak_import));
 extern "C" volatile int32_t native_camera_stats[16] __attribute__((weak_import));
 extern "C" volatile int32_t native_h16_stats[16] __attribute__((weak_import));
+struct FuxiH16DiagEntryMirror {
+    uint32_t seq;
+    uint16_t sel_or_op;
+    uint8_t  channel;
+    uint8_t  is_cisp;
+    int32_t  rc;
+};
+extern "C" uint32_t fuxi_apple_h16_get_diag_ring(FuxiH16DiagEntryMirror *out_entries, uint32_t max_entries) __attribute__((weak_import));
 extern "C" volatile uint32_t native_uvc_stats[8] __attribute__((weak_import));
 extern "C" volatile int32_t native_flash_stats[10] __attribute__((weak_import));
 extern "C" volatile int32_t native_audio_stats[16] __attribute__((weak_import));
@@ -889,6 +897,25 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                        (int)native_h16_stats[8], (int)native_h16_stats[9],
                        (int)native_h16_stats[10], (int)native_h16_stats[11],
                        (unsigned)native_h16_stats[14], (int)native_h16_stats[15]);
+                static uint32_t lastH16DiagSeq = 0u;
+                if (&fuxi_apple_h16_get_diag_ring && native_h16_stats[4] > 0) {
+                    FuxiH16DiagEntryMirror ring[16];
+                    uint32_t cnt = fuxi_apple_h16_get_diag_ring(ring, 16u);
+                    if (cnt > 0u && ring[cnt - 1u].seq != lastH16DiagSeq) {
+                        uint32_t start = (cnt > 8u) ? (cnt - 8u) : 0u;
+                        printf("[fuxi-h16-ring t=%us]", sec);
+                        for (uint32_t idx = start; idx < cnt; ++idx) {
+                            printf(" #%u:%c%#x(c%u)=%#x",
+                                   ring[idx].seq,
+                                   ring[idx].is_cisp ? 'C' : 'S',
+                                   (unsigned)ring[idx].sel_or_op,
+                                   (unsigned)ring[idx].channel,
+                                   (unsigned)ring[idx].rc);
+                        }
+                        printf("\n");
+                        lastH16DiagSeq = ring[cnt - 1u].seq;
+                    }
+                }
             }
         }
         IOSleep(interval * 1000u);

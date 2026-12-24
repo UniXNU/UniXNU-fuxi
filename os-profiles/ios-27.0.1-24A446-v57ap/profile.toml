@@ -90,27 +90,60 @@ amfi-only-platform-code = 1
 "supports-3rd-party-haptics" = 1
 "power-control-features" = 2
 
-# /product/camera matching V57AP DeviceTree so MobileGestalt/SpringBoard exposes Camera.app
-# and basic front/rear still+video capabilities alongside IODeviceTree:/arm-io/isp.
+# /product/camera aligned with stock V57AP DeviceTree.v57ap.im4p and Xiaomi 13 hardware
+# (rear wide IMX800 + ultrawide OV13B10 + 3.2x tele S5K3K1 + front OV32C).
+# Fixed-focus front/ultrawide remain 0 and pearl-camera is omitted (no TrueDepth IR).
 [adt.product.camera.u32]
+"aggregate-cam-photo-zoom" = 2000
+"aggregate-cam-video-zoom" = 1200
 "aggregate-camera" = 1
 "auto-focus" = 1
+"auto-low-light-video" = 1
+"camera-hdr-version" = 3
 "camera-ui-version" = 2
 "flash" = 1
 "front-auto-focus" = 0
+"front-auto-hdr" = 1
+"front-burst" = 1
+"front-burst-image-duration" = 100
+"front-cam-superwide-capability" = 1
 "front-flash-capability" = 1
+"front-hdr" = 1
+"front-hdr-on" = 1
+"front-low-light-photo" = 1
+"front-max-burst-length" = 600
+"front-max-slomo-video-fps-720p" = 120
 "front-max-video-fps-720p" = 60
-"front-max-video-fps-1080p" = 30
+"front-max-video-fps-1080p" = 60
 "front-max-video-fps-4k" = 30
+"front-max-video-zoom" = 1
+"front-slowmo" = 1
+"front-variable-frame-rate" = 1
+"live-photo-auto" = 1
 "live-photo-capture" = 1
+"moment-capture" = 1
+"p3-color-space-video-recording" = 1
+"panorama" = 1
+"photo-capture-on-touch-down" = 1
+"pipelined-stillimage-capability" = 1
 "rear-auto-hdr" = 1
+"rear-burst" = 1
+"rear-burst-image-duration" = 100
 "rear-cam-sup-wide-af-capability" = 0
 "rear-cam-superwide-capability" = 1
 "rear-hdr" = 1
+"rear-hdr-on" = 1
+"rear-low-light-photo" = 1
+"rear-max-burst-length" = 600
+"rear-max-slomo-video-fps-720p" = 240
+"rear-max-slomo-video-fps-1080p" = 240
 "rear-max-video-fps-720p" = 60
 "rear-max-video-fps-1080p" = 60
 "rear-max-video-fps-4k" = 60
 "rear-max-video-frame_rate" = 60
+"rear-max-video-zoom" = 3
+"rear-slowmo" = 1
+"rear-variable-frame-rate" = 1
 "video-cap" = 2
 "video-stills" = 1
 
