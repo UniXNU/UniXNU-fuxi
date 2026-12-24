@@ -24,6 +24,7 @@ extern "C" {
 #include "Sm8550VideoCc.h"
 #include "ArmSmmu4KLive.h"
 #include "QcomIrisMmu.h"
+#include "QcomIrisSession.h"
 int sheng_fw_open(const char *path, void **handle, uint64_t *size);
 int sheng_fw_read(void *handle, uint64_t offset, void *to, size_t length);
 void sheng_fw_close(void *handle);
@@ -395,6 +396,7 @@ int loadFirmwareImage()
         }
         if (!rc && s.memory_size > s.file_size) zeroDevice(to + s.file_size, (size_t)(s.memory_size - s.file_size));
     }
+    if (!rc) cleanToPoc(region.va, kCarveoutSize);
     barrier();
     if (bounce) IOFreeData(bounce, kChunk);
     unmap(region);
@@ -743,6 +745,69 @@ bool start()
            v.mmu.arena.config.output_bits, v.uc.iova, region);
     return true;
 }
+void selftestInputDone(void *, struct qcom_iris_session *, const struct qcom_iris_frame *) {}
+void selftestOutputDone(void *, struct qcom_iris_session *, const struct qcom_iris_frame *) {}
+void selftestSettingsChange(void *, struct qcom_iris_session *, const struct qcom_iris_stream_info *) {}
+void selftestFailed(void *, struct qcom_iris_session *, uint32_t) {}
+int selftestSend(void *, const void *msg, uint32_t sz) { return QcomIrisDeviceSend(msg, sz); }
+int selftestAlloc(void *, uint32_t sz, uint64_t *da, void **h) { return QcomIrisDeviceAllocateInternal(sz, da, h); }
+void selftestRelease(void *, void *h) { QcomIrisDeviceReleaseInternal(h); }
+bool selftestWait(void *, struct qcom_iris_session *s, unsigned ms) { return QcomIrisDeviceWait(s, ms); }
+void selftestSignal(void *, struct qcom_iris_session *s) { QcomIrisDeviceSignal(s); }
+
+void videoSelftestThread(void *arg, wait_result_t)
+{
+    thread_set_thread_name(current_thread(), "fuxi-video-selftest");
+    const unsigned level = static_cast<unsigned>(reinterpret_cast<uintptr_t>(arg));
+    for (unsigned i = 0; i < 160u && native_gpu_addon_stage < 1; ++i) IOSleep(250);
+    if (native_gpu_addon_stage < 1) {
+        printf("[fuxi-video-selftest] skipped: addon stage=%d\n", native_gpu_addon_stage);
+        return;
+    }
+    IOSleep(2000);
+    IOLockLock(v.lock);
+    const int getRc = qcom_iris_core_get(&v.core);
+    int rc = getRc;
+    uint32_t codecMask = 0u;
+    if (getRc == 0) {
+        if (v.core.state != QcomIrisCoreInit) rc = qcom_iris_core_init(&v.core);
+        if (rc == 0 && level >= 2u) {
+            struct qcom_iris_session *s = IOMallocType(struct qcom_iris_session);
+            if (s) {
+                const bool enc[6] = {false, false, false, false, true, true};
+                const enum qcom_iris_codec codec[6] = {
+                    QcomIrisCodecH264, QcomIrisCodecHevc, QcomIrisCodecVp9, QcomIrisCodecAv1,
+                    QcomIrisCodecH264, QcomIrisCodecHevc,
+                };
+                const struct qcom_iris_session_ops ops = {
+                    nullptr, selftestSend, selftestAlloc, selftestRelease, selftestWait, selftestSignal,
+                    selftestInputDone, selftestOutputDone, selftestSettingsChange, selftestFailed,
+                };
+                for (unsigned i = 0; i < 6u; ++i) {
+                    bzero(s, sizeof(*s));
+                    qcom_iris_session_init(s, &ops, &v.core.header_id, &v.core.packet_id,
+                                           qcom_iris_core_session_id(&v.core), enc[i],
+                                           codec[i], v.core.num_vpp_pipe);
+                    if (qcom_iris_core_add_session(&v.core, s) == 0) {
+                        const int orc = qcom_iris_session_open(s);
+                        if (orc == 0) {
+                            codecMask |= (1u << i);
+                            (void)qcom_iris_session_close(s);
+                        }
+                        qcom_iris_core_remove_session(&v.core, s);
+                    }
+                }
+                IOFreeType(s, struct qcom_iris_session);
+            }
+        }
+        qcom_iris_core_put(&v.core);
+    }
+    note();
+    IOLockUnlock(v.lock);
+    printf("[fuxi-video-selftest] init=%d codecs=%#x/0x3f irq=%d fw=%d susp=%d err=%u ver=\"%s\"\n",
+           rc, codecMask, (int)native_video_stats[3], (int)native_video_stats[10],
+           (int)native_video_stats[8], (unsigned)native_video_fw_errors, native_video_text);
+}
 }  // namespace
 
 extern "C" void qcom_iris_video_publish(void) __attribute__((weak_import));
@@ -753,6 +818,14 @@ extern "C" void sheng_video_probe(void)
     if (!enabled) return;
     if (start()) {
         if (qcom_iris_video_publish) qcom_iris_video_publish();
+        unsigned selftest = 0;
+        PE_parse_boot_argn("video-selftest", &selftest, sizeof selftest);
+        if (selftest >= 1u) {
+            thread_t stThread = nullptr;
+            if (kernel_thread_start(videoSelftestThread, reinterpret_cast<void *>(uintptr_t(selftest)), &stThread) == KERN_SUCCESS) {
+                thread_deallocate(stThread);
+            }
+        }
     } else {
         printf("[fuxi-video] failed stage=%d err=%d dom=%#x mmu=%#x\n",
                (int)native_video_stats[0], (int)native_video_stats[1],
