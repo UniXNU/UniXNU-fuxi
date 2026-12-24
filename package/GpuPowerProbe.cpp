@@ -574,6 +574,7 @@ static inline void flushBootLogNow() {
     if (&boot_log_flush_now) boot_log_flush_now();
 }
 static inline void unmaskGpuIrqPaired();
+static inline const volatile uint32_t *gpuFenceShadowPage();
 int ringWrite(void *, uint32_t reg, uint32_t value) {
     const int rc = (__atomic_load_n(&gIfpc.active, __ATOMIC_ACQUIRE) != 0u)
         ? ringMmioIfpc(true, reg, value, nullptr)
@@ -589,10 +590,12 @@ int ringRead(void *, uint32_t reg, uint32_t *value) {
         // Under IFPC, serve CP_RB_RPTR from CP's DDR shadow (fence page word 0) and
         // RBBM_STATUS from CX-domain GMU_AO_GPU_CX_BUSY_STATUS (0x23b0c) so polling
         // never wakes GX or touches a fenced GX register.
-        if (reg == A740_CP_RB_RPTR && gGpuCpu[2]) {
-            __asm__ volatile("dmb oshld" ::: "memory");
-            *value = reinterpret_cast<const volatile uint32_t *>(gGpuCpu[2])[0];
-            return 0;
+        if (reg == A740_CP_RB_RPTR) {
+            if (const volatile uint32_t *shadow = gpuFenceShadowPage()) {
+                __asm__ volatile("dmb oshld" ::: "memory");
+                *value = shadow[0];
+                return 0;
+            }
         }
         if (reg == A740_RBBM_STATUS) {
             return gmuRdAt(nullptr, SHENG_GMU_REG_CX_BUSY_STATUS, value);
@@ -661,6 +664,9 @@ int ringIdle(void *) {
 }
 OSSharedPtr<IOMemoryMap> gGpuMaps[GpuBufferCount];
 volatile uint8_t *gGpuCpu[GpuBufferCount];
+static inline const volatile uint32_t *gpuFenceShadowPage() {
+    return reinterpret_cast<const volatile uint32_t *>(gGpuCpu[2]);
+}
 NativeAdrenoGpuBuffer gGpuBuffers[GpuBufferCount];
 NativeAdrenoRing gRing;
 NativeAdrenoRing gRing1;   // the second ring of the CP's preemption (gpu-preempt=1)
