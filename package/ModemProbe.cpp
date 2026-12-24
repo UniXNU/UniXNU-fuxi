@@ -3,7 +3,7 @@
 //
 // Wires:
 //   - /baseband (mav25, chip-id 0x001F30E1, num-sim-slots=2) & /chosen/coachz-baseband=1 in IODT
-//   - Read-only UFS GPT EFS preload (modemst1, modemst2, fsc, fsg, up to 8 MiB each) + RAM write
+//   - Read-only UFS GPT EFS preload (modemst1, modemst2, fsc, fsg, up to 64 MiB each) + RAM write
 //     overlay backed by RMTFS shared window 0x9c900000 (0x280000 bytes, zero flash writes!)
 //   - Read-only UFS FAT modem_a / modem_b carrier/firmware volume + bounded 8x1 MiB RAM TFTP overlay
 //   - APPS SMMU serialization via AppsSmmuLock (sm8550_apps_smmu_lock/unlock)
@@ -47,7 +47,7 @@ constexpr uint64_t kRmtfsSharedPhys = 0x9c900000ULL;
 constexpr uint32_t kRmtfsSharedSize = 0x00280000u;
 constexpr uint32_t kRmtfsSectorBytes = 512u;
 constexpr uint32_t kMaxRmtfsFiles = 4u;
-constexpr uint32_t kMaxRmtfsBytes = 8u * 1024u * 1024u; // Xiaomi 13 modemst1/2/fsg are 8 MiB each
+constexpr uint32_t kMaxRmtfsBytes = 64u * 1024u * 1024u; // Allow full Xiaomi 13 modemst1/2/fsg without silent truncation
 
 constexpr uint32_t kMaxTftpOverlaySlots = 8u;
 constexpr uint32_t kMaxTftpOverlayBytes = 1u * 1024u * 1024u; // 1 MiB per transient /readwrite/ file
@@ -157,7 +157,8 @@ bool preloadRmtfsPartitions() {
         uint64_t first = 0, blocks = 0;
         if (!native_ufs_part_find(gRmtfsSlots[i].partName, &lun, &first, &blocks) || !blocks)
             continue;
-        uint64_t bytes = blocks * 4096ULL;
+        const uint64_t rawBytes = blocks * 4096ULL;
+        uint64_t bytes = rawBytes;
         if (bytes > kMaxRmtfsBytes) bytes = kMaxRmtfsBytes;
         auto *buf = static_cast<uint8_t *>(IOMallocData(static_cast<vm_size_t>(bytes)));
         if (!buf) continue;
@@ -177,6 +178,9 @@ bool preloadRmtfsPartitions() {
             gRmtfsSlots[i].sectors = static_cast<uint32_t>(bytes / kRmtfsSectorBytes);
             gRmtfsSlots[i].loaded = true;
             loadedCount++;
+            IOLog("[fuxi-modem] rmtfs %s (%s): raw=%llu B loaded=%u B (%u sectors)\n",
+                  gRmtfsSlots[i].path, gRmtfsSlots[i].partName,
+                  (unsigned long long)rawBytes, gRmtfsSlots[i].bytes, gRmtfsSlots[i].sectors);
         } else {
             IOFreeData(buf, static_cast<vm_size_t>(bytes));
         }
@@ -386,6 +390,22 @@ int tftpWrite(void *, const char *relPath, uint32_t offset, const void *src, uin
     return rc;
 }
 
+int tftpUnlink(void *, const char *relPath) {
+    if (!relPath || !relPath[0] || !gFatLock) return -EINVAL;
+    IOLockLock(gFatLock);
+    int rc = -ENOENT;
+    if (TftpOverlaySlot *ov = findTftpOverlayLocked(relPath)) {
+        if (ov->data && ov->capacity) IOFreeData(ov->data, ov->capacity);
+        ov->data = nullptr;
+        ov->size = 0;
+        ov->capacity = 0;
+        ov->name[0] = '\0';
+        rc = 0;
+    }
+    IOLockUnlock(gFatLock);
+    return rc;
+}
+
 int fwReadFile(void *, const char *name, void *dst, size_t maxBytes, size_t *outBytes) {
     if (!name || !dst || !outBytes || !gFatLock) return -EINVAL;
     *outBytes = 0;
@@ -576,6 +596,7 @@ void modemThread(void *, wait_result_t) {
     cfg.tftp.stat_file = tftpStat;
     cfg.tftp.read_file = tftpRead;
     cfg.tftp.write_file = tftpWrite;
+    cfg.tftp.unlink_file = tftpUnlink;
 
     cfg.fw.read_file = fwReadFile;
     cfg.fw.stat_file = fwStatFile;
