@@ -141,8 +141,9 @@ def check_configs():
         raise CheckFailure('BootLog.c must implement persistent FXUFSLOG via native_ufs_log_open/write/sync')
     vmm_patch = (DEVICE / 'patches/xnu/fuxi-vmm-present-proc-filter.patch').read_text()
     vm_match = re.search(r'native_vmm_hide_default\[\]\s*=\s*"([^"]+)"', vmm_patch)
-    if not vm_match or 'backboardd' not in vm_match.group(1).split(','):
-        raise CheckFailure('fuxi-vmm-present-proc-filter.patch native_vmm_hide_default must include backboardd (forces BGRA direct scanout)')
+    vmm_items = vm_match.group(1).split(',') if vm_match else []
+    if 'backboardd' not in vmm_items or 'CommCenter' not in vmm_items:
+        raise CheckFailure('fuxi-vmm-present-proc-filter.patch native_vmm_hide_default must include backboardd and CommCenter')
     if len(vm_match.group(1)) > 767:
         raise CheckFailure(f'fuxi-vmm-present-proc-filter.patch native_vmm_hide_default exceeds 767 bytes: {len(vm_match.group(1))}')
     diag_export = (DEVICE / 'package/BootDiagExport.c').read_text()

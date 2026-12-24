@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import zipfile
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -346,7 +347,77 @@ def build_unsigned_im4m(board_id: int = 0x08, chip_id: int = 0x8150, ecid: int =
     )
 
 
-def build_cellular_agent(device, work, pagesize):
+def _find_ipsw_bbfw(request: dict | None) -> Path | None:
+    if not isinstance(request, dict):
+        return None
+    build = str(request.get('build') or '').strip()
+    dirs = []
+    if build:
+        dirs.append(unixnu_checkout_root() / 'out/ipsw' / build)
+        dirs.append(ROOT / 'out/ipsw' / build)
+        cache_root = Path(os.environ.get('UNIXNU_CACHE_ROOT', str(Path.home() / 'unixnu-cache')))
+        dirs.append(cache_root / 'ipsw' / build)
+    os_img = request.get('os_image')
+    if os_img:
+        dirs.append(Path(os_img).resolve().parent)
+    seen = set()
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        key = str(d.resolve())
+        if key in seen:
+            continue
+        seen.add(key)
+        for prefix in ('Mav25', 'Mav24', 'Mav23'):
+            matches = sorted(d.glob(f'{prefix}*.Release.bbfw'))
+            if matches:
+                return matches[0]
+    return None
+
+
+def _stage_slim_bbfw(src_bbfw: Path, dst_bbfw: Path) -> dict:
+    """Repack IPSW Mav25*.Release.bbfw keeping Info.plist/manifests + Sahara PBL/SBL/Sequencer payloads
+    while omitting huge (>4 MiB) Apple modem DSP blobs unused by Xiaomi 13's SDX70 MPSS."""
+    meta_exts = ('.plist', '.xml', '.json', '.cfg', '.bin', '.der', '.im4p', '.im4m', '.img4', '.txt', '.dat', '.cert')
+    sahara_keys = (
+        'sequencer', 'sbl', 'xbl', 'dbl', 'tme', 'misc', 'apps', 'rpm', 'aop',
+        'tz', 'hyp', 'multi_image', 'devcfg', 'shrm', 'efuse', 'mcfg_hw', 'acdb', 'pt',
+    )
+    kept_names = []
+    skipped_names = []
+    total_entries = 0
+    with zipfile.ZipFile(src_bbfw, 'r') as zin, \
+            zipfile.ZipFile(dst_bbfw, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zout:
+        for info in zin.infolist():
+            if info.is_dir():
+                continue
+            name = info.filename
+            if '/' in name or '\\' in name or '..' in name or not name:
+                continue
+            total_entries += 1
+            low = name.lower()
+            keep = (
+                low.endswith(meta_exts)
+                or (any(k in low for k in sahara_keys) and info.file_size <= 8 * 1024 * 1024)
+                or (info.file_size <= 2 * 1024 * 1024)
+            )
+            if keep:
+                zout.writestr(name, zin.read(info))
+                kept_names.append(name)
+            else:
+                skipped_names.append((name, info.file_size))
+    out_bytes = dst_bbfw.stat().st_size
+    print(f'  cellular: staged slim {dst_bbfw.name} ({len(kept_names)}/{total_entries} entries, '
+          f'{out_bytes} B from {src_bbfw.name}; skipped {len(skipped_names)} large DSP blobs)')
+    return {
+        'source': src_bbfw.name,
+        'kept': len(kept_names),
+        'total': total_entries,
+        'bytes': out_bytes,
+    }
+
+
+def build_cellular_agent(device, work, pagesize, request=None):
     bb_dir = device / 'drivers/QcomSdx70Baseband'
     src = bb_dir / 'userspace/QcomCellularAgent.mm'
     if not src.is_file():
@@ -396,8 +467,15 @@ def build_cellular_agent(device, work, pagesize):
 
     # Runtime /chosen/boot-manifest-hash is dynamically published by VerifiedRoot
     # (native_owner_publish_boot_manifest) and read directly by fuxi-cellular from
-    # IODeviceTree:/chosen; stage apticket.der only as an offline IM4M fallback.
+    # IODeviceTree:/chosen; stage apticket.der as offline IM4M fallback plus slim
+    # Mav25.Release.bbfw (Info.plist + Sahara PBL/SequencerRam) from cached IPSW.
     (bbfw_dir / 'apticket.der').write_bytes(build_unsigned_im4m(board_id=0x08, chip_id=0x8150, ecid=1))
+    bbfw_meta = None
+    bbfw_src = _find_ipsw_bbfw(request)
+    if bbfw_src is not None:
+        bbfw_meta = _stage_slim_bbfw(bbfw_src, bbfw_dir / 'Mav25.Release.bbfw')
+    else:
+        print('  cellular: NOTE no cached IPSW Mav25*.Release.bbfw found; relying on OS /usr/standalone/update')
 
     plist = {
         'Label': 'org.unixnu.fuxi.cellular',
@@ -413,6 +491,7 @@ def build_cellular_agent(device, work, pagesize):
         'bin_dir': bin_dir,
         'daemons_dir': daemons_dir,
         'bbfw_dir': bbfw_dir,
+        'bbfw_staged': bbfw_meta,
         'manifest_source': 'IODeviceTree:/chosen/boot-manifest-hash',
         'cdhash': cdhash,
         'sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
@@ -496,6 +575,7 @@ def _runtime_fingerprint(request: dict, device: Path, tree: Path, pagesize: int,
         'ios_air_cache': os.environ.get('UNIXNU_IOS_AIR_CACHE', '1'),
         'enable_sapd': os.environ.get('UNIXNU_ENABLE_SAPD', '0'),
         'os_image': _os_image_identity(request.get('os_image')),
+        'bbfw_src': _os_image_identity(str(_find_ipsw_bbfw(request))) if _find_ipsw_bbfw(request) else None,
     }
     h.update(json.dumps(spec, sort_keys=True).encode() + b'\0')
 
@@ -682,7 +762,7 @@ def main():
 
         # 4. QcomCellularAgent (fuxi-cellular LaunchDaemon + Mav25 preboot manifest/apticket fallback).
         if request.get('cellular', True) and addon is not None:
-            cell_res = build_cellular_agent(device, work, pagesize)
+            cell_res = build_cellular_agent(device, work, pagesize, request=request)
             candidate = work / 'cellular-addon.bin'
             script('addon-add-dir.py', addon, candidate,
                    'bin', cell_res['bin_dir'],
@@ -693,6 +773,7 @@ def main():
             summary['cellular'] = {
                 'cdhash': cell_res['cdhash'],
                 'sha256': cell_res['sha256'],
+                'bbfw_staged': cell_res.get('bbfw_staged'),
                 'manifest_source': cell_res['manifest_source'],
             }
 

@@ -97,7 +97,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +		printf("[fuxi-ls] keeping persisted LaunchServices store (ls-keep=1)\n");
 +		return;
 +	}
-+	char (*containers)[64] = kalloc_data(128 * 64, Z_WAITOK);
++	char (*containers)[64] = kalloc_data(512 * 64, Z_WAITOK);
 +	char (*files)[64] = kalloc_data(8 * 64, Z_WAITOK);
 +	char *path = kalloc_data(256, Z_WAITOK);
 +	int removed = 0, looked = 0;
@@ -115,7 +115,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 -			removed++;
 +	for (size_t k = 0; k < sizeof(parents) / sizeof(parents[0]); ++k) {
 +		unsigned count = 0;
-+		if (native_ls_store_names(parents[k], "", containers, 128, &count)) {
++		if (native_ls_store_names(parents[k], "", containers, 512, &count)) {
 +			continue;
 +		}
 +		for (unsigned i = 0; i < count; ++i) {
@@ -141,7 +141,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	printf("[fuxi-ls] dropped %d LaunchServices store(s) across %d containers\n", removed, looked);
 +done:
 +	if (containers) {
-+		kfree_data(containers, 128 * 64);
++		kfree_data(containers, 512 * 64);
 +	}
 +	if (files) {
 +		kfree_data(files, 8 * 64);

@@ -18,7 +18,7 @@
 "device_class" = "v57ap"
 "chip_id" = 33104
 "board_id" = 8
-"fetch" = ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache"]
+"fetch" = ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "BasebandFirmware"]
 
 [ipsw.sha256]
 "kernelcache.release.v57" = "594bb83a240f165b2f7494e442287c4957ac60b45034588cbffaf8bc7b88ae8f"
