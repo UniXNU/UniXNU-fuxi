@@ -19,6 +19,7 @@
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
 #include <kern/thread.h>
+#include <kern/sched.h>
 #include <string.h>
 #include <sys/errno.h>
 #include <pexpert/pexpert.h>
@@ -60,7 +61,7 @@ constexpr uint32_t kItemGlinkDesc = 478, kItemGlinkTx = 479, kItemGlinkRx = 480,
 constexpr uint32_t kSpiIpcc = 229, kSpiRsc = 5;
 constexpr uint32_t kFatal = 1u << 0, kReady = 1u << 1, kHandover = 1u << 2;
 constexpr uint32_t kEvSmp2p = 1, kEvGlink = 2, kEvAop = 4, kEvRsc = 8, kEvSend = 16;
-constexpr unsigned kClients = 8, kQueue = 8;
+constexpr unsigned kClients = 8, kQueue = 32;
 
 struct Window {IOMemoryMap *map; volatile uint8_t *va;};
 bool mapWindow(Window &w, uint64_t base, uint64_t size, IOOptionBits cache = kIOMapInhibitCache) {
@@ -940,7 +941,7 @@ extern "C" void sheng_adsp_probe(void) {
     gClientLock = IOLockAlloc();
     if (gClientLock && mode >= 2) sheng_qrtr_start();  // the router link registers before the DSP can open it
     thread_t thread = nullptr;
-    if (!gClientLock || kernel_thread_start(adspThread, nullptr, &thread) != KERN_SUCCESS) {fail(StMapped, -7); return;}
+    if (!gClientLock || kernel_thread_start_priority(adspThread, nullptr, MAXPRI_KERNEL - 3, &thread) != KERN_SUCCESS) {fail(StMapped, -7); return;}
     thread_deallocate(thread);
     if (mode >= 2) {
         thread_t logThread = nullptr;

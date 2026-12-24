@@ -112,6 +112,10 @@ extern "C" char native_video_fw_error[6][200] __attribute__((weak_import));
 extern "C" volatile int32_t native_camera_stats[16] __attribute__((weak_import));
 extern "C" volatile uint32_t native_uvc_stats[8] __attribute__((weak_import));
 extern "C" volatile int32_t native_flash_stats[10] __attribute__((weak_import));
+extern "C" volatile int32_t native_audio_stats[16] __attribute__((weak_import));
+extern "C" volatile int32_t native_audio_service[10] __attribute__((weak_import));
+extern "C" volatile int32_t native_mic_stats[16] __attribute__((weak_import));
+extern "C" volatile int32_t native_mic_capture[8] __attribute__((weak_import));
 
 static IOService *pendingLegacyDisplay;
 static IOService *activeGOPPresenter, *activeGOPNub;
@@ -778,16 +782,32 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                        (&native_video_fw_error && native_video_fw_error[0][0]) ? " fwerr=" : "",
                        (&native_video_fw_error && native_video_fw_error[0][0]) ? native_video_fw_error[0] : "");
             }
+            if (&native_audio_stats) {
+                printf("[fuxi-audio t=%us] st=%d err=%d tx=%d rx=%d amps=%#x lk=%#x starts=%#x svc=%d/%d mic=%d/%d\n",
+                       sec, (int)native_audio_stats[0], (int)native_audio_stats[1],
+                       (int)native_audio_stats[4], (int)native_audio_stats[5],
+                       (unsigned)native_audio_stats[6], (unsigned)native_audio_stats[7],
+                       (unsigned)native_audio_stats[14],
+                       &native_audio_service ? (int)native_audio_service[0] : -1,
+                       &native_audio_service ? (int)native_audio_service[1] : 0,
+                       &native_mic_stats ? (int)native_mic_stats[0] : -1,
+                       &native_mic_capture ? (int)native_mic_capture[3] : 0);
+            }
             if (&native_camera_stats || &native_uvc_stats || &native_flash_stats) {
-                printf("[fuxi-cam t=%us] cam=%d/%d/%d/%d id=%#x/%#x err=%d | uvc=%u p=%u d=%u ep=%u c=%u pr=%u/%u f=%u | flash=%d ppid=%#x apid=%d lvl=%d ma=%d st=%#x\n",
+                printf("[fuxi-cam t=%us] cam=%d(%d/%d/%d/%d) id=%#x/%#x perr=%d/%d rpmh=%#x fr=%d/%d | uvc=%u p=%u d=%u ep=%u c=%u pr=%u/%u f=%u | flash=%d ppid=%#x apid=%d lvl=%d ma=%d st=%#x\n",
                        sec,
                        &native_camera_stats ? (int)native_camera_stats[0] : -1,
-                       &native_camera_stats ? (int)native_camera_stats[3] : -1,
-                       &native_camera_stats ? (int)native_camera_stats[5] : -1,
-                       &native_camera_stats ? (int)native_camera_stats[7] : -1,
-                       &native_camera_stats ? (unsigned)native_camera_stats[4] : 0u,
+                       &native_camera_stats ? (int)native_camera_stats[2] : 0,
+                       &native_camera_stats ? (int)native_camera_stats[8] : 0,
+                       &native_camera_stats ? (int)native_camera_stats[9] : 0,
+                       &native_camera_stats ? (int)native_camera_stats[5] : 0,
+                       &native_camera_stats ? (unsigned)native_camera_stats[3] : 0u,
                        &native_camera_stats ? (unsigned)native_camera_stats[6] : 0u,
-                       &native_camera_stats ? (int)native_camera_stats[1] : 0,
+                       &native_camera_stats ? (int)native_camera_stats[4] : 0,
+                       &native_camera_stats ? (int)native_camera_stats[7] : 0,
+                       &native_camera_stats ? (unsigned)native_camera_stats[1] : 0u,
+                       &native_camera_stats ? (int)native_camera_stats[10] : 0,
+                       &native_camera_stats ? (int)native_camera_stats[11] : 0,
                        &native_uvc_stats ? native_uvc_stats[0] : 0u,
                        &native_uvc_stats ? native_uvc_stats[1] : 0u,
                        &native_uvc_stats ? native_uvc_stats[2] : 0u,
