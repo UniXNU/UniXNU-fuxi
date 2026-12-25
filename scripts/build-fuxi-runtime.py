@@ -545,6 +545,7 @@ def _runtime_fingerprint(request: dict, device: Path, tree: Path, pagesize: int,
         device / 'scripts/build-appsync.py',
         device / 'scripts/stage-video-firmware.py',
         device / 'scripts/stage-camera-firmware.py',
+        device / 'scripts/stage-cmcapture-v57.py',
         device / 'package/fuxi-logdump.m',
         device / 'package/fuxi-sh.m',
         device / 'drivers/AppleAuthStore',
@@ -847,6 +848,23 @@ def main():
             candidate.replace(addon)
             (out / 'appsync-service.json').write_bytes((appsync / 'report.json').read_bytes())
             summary['appsync'] = appsync_report
+
+        # 7b. V57AP CMCapture hardware-capability overlay (derived at build time from read-only IPSW OS mount).
+        if addon is not None:
+            cmcam = work / 'cmcapture-v57'
+            cmcam_mount_work = work / 'cmcapture-os'
+            cmcam_mount_work.mkdir()
+            with os_mount(request['os_image'], cmcam_mount_work) as mount:
+                run(sys.executable, device / 'scripts/stage-cmcapture-v57.py',
+                    '--os-root', mount,
+                    '--output', cmcam)
+            cmcam_report = json.loads((cmcam / 'report.json').read_text())
+            candidate = work / 'cmcapture-v57-addon.bin'
+            script('addon-add-dir.py', addon, candidate, 'cmcapture-v57', cmcam / 'V57')
+            addon = out / 'gpuaddon.bin'
+            candidate.replace(addon)
+            (out / 'cmcapture-v57.json').write_bytes((cmcam / 'report.json').read_bytes())
+            summary['cmcapture_v57'] = cmcam_report
 
         # 8. Owner trust cache (Apple IPSW trust caches + all NGPUADD2 executable & launchd-cache CDHashes).
         hashes = addon_hashes(
