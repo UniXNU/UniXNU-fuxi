@@ -316,7 +316,7 @@ static inline int sheng_gpu_ifpc_oob_acquire_locked(
         return 0;
     }
     if (st->oob_refcount == UINT32_MAX) return -1;
-    if (st->oob_refcount == 0u) {
+    if (st->oob_hw_held == 0u) {
         if (set_oob(cookie) != 0) {
             if (clear_oob) clear_oob(cookie);
             return -2;
@@ -325,6 +325,29 @@ static inline int sheng_gpu_ifpc_oob_acquire_locked(
     }
     st->oob_refcount += 1u;
     if (did_take_ref) *did_take_ref = 1;
+    return 0;
+}
+
+/* Paired acquire variant for boolean acquire()/void release() callbacks that cannot carry
+ * a per-call did_take_ref token: always increments oob_refcount on success (even when
+ * active == 0, without touching HW OOB while inactive), preventing refcount stealing if
+ * active transitions 0->1 while a holder is inside its critical section. */
+static inline int sheng_gpu_ifpc_oob_acquire_paired_locked(
+    sheng_gpu_ifpc_state_t *st,
+    int (*set_oob)(void *cookie),
+    void (*clear_oob)(void *cookie),
+    void *cookie)
+{
+    if (!st || !set_oob) return -1;
+    if (st->oob_refcount == UINT32_MAX) return -1;
+    if (__atomic_load_n(&st->active, __ATOMIC_ACQUIRE) != 0u && st->oob_hw_held == 0u) {
+        if (set_oob(cookie) != 0) {
+            if (clear_oob) clear_oob(cookie);
+            return -2;
+        }
+        st->oob_hw_held = 1u;
+    }
+    st->oob_refcount += 1u;
     return 0;
 }
 

@@ -498,12 +498,21 @@ void ifpcOobRelease(void *, int didSetOob) {
     IOLockUnlock(gIfpc.lock);
 }
 static bool fuxiGpuOobAcquire(void *) {
-    int tookRef = 0;
-    return ifpcOobAcquire(nullptr, &tookRef) == 0;
+    if (!gIfpc.lock || !ifpcCanSleep()) return false;
+    IOLockLock(gIfpc.lock);
+    const int rc = sheng_gpu_ifpc_oob_acquire_paired_locked(&gIfpc.state, ifpcSetOobBridge, nullptr, nullptr);
+    IOLockUnlock(gIfpc.lock);
+    if (rc != 0) {
+        __atomic_store_n(&native_gpu_ifpc_last_fail[0], 0x1f994u, __ATOMIC_RELEASE);
+        __atomic_store_n(&native_gpu_ifpc_last_fail[1], static_cast<uint32_t>(rc), __ATOMIC_RELEASE);
+    }
+    return rc == 0;
 }
 static void fuxiGpuOobRelease(void *) {
-    if (__atomic_load_n(&gIfpc.state.oob_refcount, __ATOMIC_ACQUIRE) == 0u) return;
-    ifpcOobRelease(nullptr, 1);
+    if (!gIfpc.lock) return;
+    IOLockLock(gIfpc.lock);
+    ifpcOobReleaseLocked();
+    IOLockUnlock(gIfpc.lock);
 }
 __attribute__((noinline)) void ifpcKeepaliveClearIfIdle() {
     const sheng_gpu_ifpc_guard_ops ops{&kIfpcOps, gmuWrAt, ifpcIrqDisable, ifpcIrqRestore, nullptr, nullptr};
@@ -643,11 +652,13 @@ int ringWrite(void *, uint32_t reg, uint32_t value) {
 int ringRead(void *cookie, uint32_t reg, uint32_t *value) {
     if (!value) return 1;
     if (__atomic_load_n(&gIfpc.state.active, __ATOMIC_ACQUIRE) != 0u) {
-        // Under IFPC, serve Ring 0 CP_RB_RPTR from CP's DDR shadow (fence page word 0) and
-        // RBBM_STATUS from CX-domain GMU_AO_GPU_CX_BUSY_STATUS (0x23b0c) so polling
-        // never wakes GX or touches a fenced GX register. Ring 1 (cookie == 1) always reads
-        // real hardware CP_RB_RPTR through OOB-protected ringMmioIfpc().
-        if (reg == A740_CP_RB_RPTR && reinterpret_cast<uintptr_t>(cookie) == 0u) {
+        // Under IFPC, serve Ring 0 CP_RB_RPTR from CP's DDR shadow (fence page word 0) when
+        // no OOB reference is held, and RBBM_STATUS from CX-domain GMU_AO_GPU_CX_BUSY_STATUS
+        // (0x23b0c) so polling never wakes GX or touches a fenced GX register. When an OOB
+        // holder is already active (e.g. restorePreemptState() polling a non-8-dword-aligned
+        // end) or on Ring 1 (cookie == 1), read real hardware CP_RB_RPTR via ringMmioIfpc().
+        if (reg == A740_CP_RB_RPTR && reinterpret_cast<uintptr_t>(cookie) == 0u &&
+            __atomic_load_n(&gIfpc.state.oob_refcount, __ATOMIC_ACQUIRE) == 0u) {
             if (const volatile uint32_t *shadow = gpuFenceShadowPage()) {
                 __asm__ volatile("dmb oshld" ::: "memory");
                 *value = shadow[0];
@@ -2567,6 +2578,7 @@ void gpuStart() {
     NativeAdrenoGmuContextReport &q = native_gpu_context;
     // Before the bring-up: owned BOs on the IO-coherent path default ON (fail-closed until coherenceProbe passes; gpu-owned-coherent=0 opts out).
     {unsigned owned = 1; PE_parse_boot_argn("gpu-owned-coherent", &owned, sizeof owned); native_adreno_owned_coherent = owned ? 1 : 0;}
+    if (!gIfpc.lock) gIfpc.lock = IOLockAlloc();
     if (NativeAdrenoGpuContextSetOobHooks)
         NativeAdrenoGpuContextSetOobHooks(fuxiGpuOobAcquire, fuxiGpuOobRelease, nullptr);
     const IOReturn ctx = NativeAdrenoGpuContextBringup(reinterpret_cast<volatile uint8_t *>(gSmmuMap->getVirtualAddress()),
@@ -2705,7 +2717,11 @@ void gpuStart() {
             ifpcSetFlag(kIfpcFlagEnabled, true);
             ifpcSetFlag(kIfpcFlagPaused, false);
             native_gpu_ifpc[1] = 1u;
-            if (gIfpc.state.oob_refcount == 0u) gmuClearOobGpuSet();
+            if (gIfpc.state.oob_refcount == 0u) {
+                gmuClearOobGpuSet();
+            } else {
+                gIfpc.state.oob_hw_held = 1u;
+            }
             if (gIfpc.lock) IOLockUnlock(gIfpc.lock);
             printf("[fuxi-gpu] ifpc armed pwrup=%u acd=%u\n", native_gpu_ifpc[9], gVoteInputs.enable_acd);
         }

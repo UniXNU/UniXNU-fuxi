@@ -585,6 +585,24 @@ int main(void) {
         assert(sheng_gpu_ifpc_oob_acquire_locked(&st, mock_hw_set_oob, mock_hw_clear_oob, &m, &r0) == 0);
         assert(r0 == 0 && st.oob_refcount == 0u && m.hw_oob_sets == 1u);
 
+        /* Paired acquire while inactive increments refcount without HW OOB, and if active
+         * flips 0->1 while held, a second acquirer asserts HW OOB and neither steals the other's ref */
+        m.hw_oob_sets = 0u;
+        m.hw_oob_clears = 0u;
+        m.hw_oob_on = 0;
+        st.active = 0u;
+        st.oob_refcount = 0u;
+        st.oob_hw_held = 0u;
+        assert(sheng_gpu_ifpc_oob_acquire_paired_locked(&st, mock_hw_set_oob, mock_hw_clear_oob, &m) == 0);
+        assert(st.oob_refcount == 1u && st.oob_hw_held == 0u && m.hw_oob_sets == 0u);
+        st.active = 1u;
+        assert(sheng_gpu_ifpc_oob_acquire_paired_locked(&st, mock_hw_set_oob, mock_hw_clear_oob, &m) == 0);
+        assert(st.oob_refcount == 2u && st.oob_hw_held == 1u && m.hw_oob_sets == 1u && m.hw_oob_on == 1);
+        sheng_gpu_ifpc_oob_release_locked(&st, mock_hw_clear_oob, &m);
+        assert(st.oob_refcount == 1u && st.oob_hw_held == 1u && m.hw_oob_clears == 0u && m.hw_oob_on == 1);
+        sheng_gpu_ifpc_oob_release_locked(&st, mock_hw_clear_oob, &m);
+        assert(st.oob_refcount == 0u && st.oob_hw_held == 0u && m.hw_oob_clears == 1u && m.hw_oob_on == 0);
+
         g_ref_state = NULL;
         g_ref_mock = NULL;
     }
