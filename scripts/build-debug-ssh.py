@@ -447,6 +447,8 @@ def main() -> None:
                     'com.apple.private.coreservices.canopenactivity': True,
                     'com.apple.QuartzCore.global-capture': True,
                     'com.apple.QuartzCore.displayable-context': True,
+                    'com.apple.security.iokit-user-client-class': ['IOSurfaceRootUserClient'],
+                    'com.apple.private.allow-iosurface': True,
                 },
                 args.pagesize,
                 work,
