@@ -71,7 +71,9 @@ SYSCTL_PROC(_hw, OID_AUTO, unixnu_console_log,
             CTLTYPE_STRING | CTLFLAG_WR | CTLFLAG_LOCKED, NULL, 0,
             unixnu_console_log, "A", d_console_log);
 
-// Monotonic clock sysctls expected by PerfPowerServices (PLTimeReferenceKernel) and locationd.
+// Monotonic clock sysctls expected by XNU clock_initialize_calendar, PerfPowerServices, locationd, and timed.
+// Matches stock AppleDialogSPMIPMURTC OIDs (0x4914140..0x4914238): CTLFLAG_KERN on all 4 OIDs,
+// 4-byte IU kern.monotonicclock, 8B/16B kern.monotonicclock_usecs, and RW+ANYBODY kern.monotoniclock_offset_usecs.
 // Uses PMK8550 hardware RTC when board-clock!=0 is active, otherwise 1-us mach_continuous_time().
 static int fuxi_read_monotonic_clock(uint64_t sample[2]) {
     if (&fuxi_board_clock_monotonic_active && fuxi_board_clock_monotonic_active() &&
@@ -85,6 +87,18 @@ static int fuxi_read_monotonic_clock(uint64_t sample[2]) {
     sample[0] = ns / 1000ULL;
     sample[1] = abs_ticks;
     return 0;
+}
+
+static int fuxi_sysctl_monotonicclock SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+    uint32_t secs = 0;
+    if (req->oldptr != USER_ADDR_NULL) {
+        uint64_t sample[2] = {0, 0};
+        const int error = fuxi_read_monotonic_clock(sample);
+        if (error) return error;
+        secs = (uint32_t)(sample[0] / 1000000ULL);
+    }
+    return SYSCTL_OUT(req, &secs, sizeof(secs));
 }
 
 static int fuxi_sysctl_monotonicclock_usecs SYSCTL_HANDLER_ARGS {
@@ -106,22 +120,39 @@ static int fuxi_sysctl_monotonicclock_rate_usecs SYSCTL_HANDLER_ARGS {
     return SYSCTL_OUT(req, &rate, sizeof(rate));
 }
 
+static int64_t fuxi_monotoniclock_offset_us;
+static uint32_t fuxi_monotoniclock_offset_set;
+
 static int fuxi_sysctl_monotoniclock_offset_usecs SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
-    uint64_t offset = 0;
+    int64_t offset = 0;
     if (req->oldptr != USER_ADDR_NULL) {
-        uint64_t sample[2] = {0, 0};
-        const int error = fuxi_read_monotonic_clock(sample);
-        if (error) return error;
-        clock_sec_t secs = 0;
-        clock_usec_t usecs = 0;
-        clock_get_calendar_microtime(&secs, &usecs);
-        const uint64_t cal_us = (uint64_t)secs * 1000000ULL + (uint64_t)usecs;
-        offset = cal_us >= sample[0] ? (cal_us - sample[0]) : 0ULL;
+        if (__atomic_load_n(&fuxi_monotoniclock_offset_set, __ATOMIC_ACQUIRE)) {
+            offset = __atomic_load_n(&fuxi_monotoniclock_offset_us, __ATOMIC_ACQUIRE);
+        } else {
+            uint64_t sample[2] = {0, 0};
+            const int error = fuxi_read_monotonic_clock(sample);
+            if (error) return error;
+            clock_sec_t secs = 0;
+            clock_usec_t usecs = 0;
+            clock_get_calendar_microtime(&secs, &usecs);
+            const int64_t cal_us = (int64_t)secs * 1000000LL + (int64_t)usecs;
+            offset = cal_us - (int64_t)sample[0];
+        }
     }
-    return SYSCTL_OUT(req, &offset, sizeof(offset));
+    int error = SYSCTL_OUT(req, &offset, sizeof(offset));
+    if (error || req->newptr == USER_ADDR_NULL) return error;
+    if (req->newlen != sizeof(offset)) return EINVAL;
+    int64_t next_offset = 0;
+    error = SYSCTL_IN(req, &next_offset, sizeof(next_offset));
+    if (error) return error;
+    __atomic_store_n(&fuxi_monotoniclock_offset_us, next_offset, __ATOMIC_RELEASE);
+    __atomic_store_n(&fuxi_monotoniclock_offset_set, 1u, __ATOMIC_RELEASE);
+    return 0;
 }
 
+static const char d_monotonicclock[] BDE_DC =
+    "Monotonic clock seconds";
 static const char d_monotonicclock_usecs[] BDE_DC =
     "Monotonic clock microseconds with optional Mach absolute time sample";
 static const char d_monotonicclock_rate_usecs[] BDE_DC =
@@ -129,12 +160,16 @@ static const char d_monotonicclock_rate_usecs[] BDE_DC =
 static const char d_monotoniclock_offset_usecs[] BDE_DC =
     "Calendar minus monotonic clock offset in microseconds";
 
+SYSCTL_PROC(_kern, OID_AUTO, monotonicclock,
+            CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, NULL, 0,
+            fuxi_sysctl_monotonicclock, "IU", d_monotonicclock);
 SYSCTL_PROC(_kern, OID_AUTO, monotonicclock_usecs,
-            CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+            CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, NULL, 0,
             fuxi_sysctl_monotonicclock_usecs, "Q", d_monotonicclock_usecs);
 SYSCTL_PROC(_kern, OID_AUTO, monotonicclock_rate_usecs,
-            CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+            CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, NULL, 0,
             fuxi_sysctl_monotonicclock_rate_usecs, "Q", d_monotonicclock_rate_usecs);
 SYSCTL_PROC(_kern, OID_AUTO, monotoniclock_offset_usecs,
-            CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
-            fuxi_sysctl_monotoniclock_offset_usecs, "Q", d_monotoniclock_offset_usecs);
+            CTLTYPE_QUAD | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_KERN | CTLFLAG_LOCKED,
+            NULL, 0, fuxi_sysctl_monotoniclock_offset_usecs, "Q",
+            d_monotoniclock_offset_usecs);

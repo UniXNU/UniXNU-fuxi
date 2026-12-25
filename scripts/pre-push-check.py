@@ -182,10 +182,22 @@ def check_configs():
     if len(vm_match.group(1)) > 767:
         raise CheckFailure(f'fuxi-vmm-present-proc-filter.patch native_vmm_hide_default exceeds 767 bytes: {len(vm_match.group(1))}')
     diag_export = (DEVICE / 'package/BootDiagExport.c').read_text()
-    for sym in ('unixnu_dpu_ubwc_scanout', 'monotonicclock_usecs',
+    for sym in ('unixnu_dpu_ubwc_scanout', 'monotonicclock', 'monotonicclock_usecs',
                 'monotonicclock_rate_usecs', 'monotoniclock_offset_usecs'):
         if sym not in diag_export:
             raise CheckFailure(f'BootDiagExport.c must export {sym}')
+    for oid_name, req_tokens in (
+        ('monotonicclock', ('CTLTYPE_INT', 'CTLFLAG_RD', 'CTLFLAG_KERN', '"IU"')),
+        ('monotonicclock_usecs', ('CTLTYPE_QUAD', 'CTLFLAG_RD', 'CTLFLAG_KERN', '"Q"')),
+        ('monotonicclock_rate_usecs', ('CTLTYPE_QUAD', 'CTLFLAG_RD', 'CTLFLAG_KERN', '"Q"')),
+        ('monotoniclock_offset_usecs', ('CTLTYPE_QUAD', 'CTLFLAG_RW', 'CTLFLAG_ANYBODY', 'CTLFLAG_KERN', '"Q"')),
+    ):
+        m = re.search(rf'SYSCTL_PROC\(_kern,\s*OID_AUTO,\s*{oid_name}\b([^;]+);', diag_export, re.S)
+        if not m:
+            raise CheckFailure(f'BootDiagExport.c missing SYSCTL_PROC for kern.{oid_name}')
+        for tok in req_tokens:
+            if tok not in m.group(1):
+                raise CheckFailure(f'BootDiagExport.c kern.{oid_name} missing required token {tok}')
     battery_src = (DEVICE / 'package/ShengBattery.cpp').read_text()
     if 'AdapterPowerTier' not in battery_src:
         raise CheckFailure('ShengBattery.cpp must publish AdapterPowerTier in AdapterDetails')
