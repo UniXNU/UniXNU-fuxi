@@ -251,6 +251,58 @@ main(void)
 	assert(s.adapter_family == 0 && s.adapter_mv == 0 && s.adapter_ma == 0 && s.adapter_watts == 0);
 	assert(s.time_to_empty_min == 300);
 
-	printf("PASS: battery_snapshot_host (single-cell BP4G + Mac SDP + 50W Qi + prop 11 + WLS 0x47)\n");
+	/* 7. AdapterDetails nominal voltage snapping (eliminates mV ADC jitter poweradapter storm) */
+	assert(sheng_battmgr_adapter_nominal_mv(-1000) == 0);
+	assert(sheng_battmgr_adapter_nominal_mv(0) == 0);
+	assert(sheng_battmgr_adapter_nominal_mv(5100) == 5000);
+	assert(sheng_battmgr_adapter_nominal_mv(5111) == 5000);
+	assert(sheng_battmgr_adapter_nominal_mv(5126) == 5000);
+	assert(sheng_battmgr_adapter_nominal_mv(4400) == 5000);
+	assert(sheng_battmgr_adapter_nominal_mv(5600) == 5000);
+	assert(sheng_battmgr_adapter_nominal_mv(9050) == 9000);
+	assert(sheng_battmgr_adapter_nominal_mv(11920) == 12000);
+	assert(sheng_battmgr_adapter_nominal_mv(15100) == 15000);
+	assert(sheng_battmgr_adapter_nominal_mv(19500) == 20000);
+	assert(sheng_battmgr_adapter_nominal_mv(10980) == 11000);
+
+	/* 8. Status notification gating (suppress unchanged jitter ticks < 30s; immediate on real change; 30s heartbeat) */
+	const ShengBatteryStatusKey base = {
+		.percent = 100, .external = 1, .charging = 0, .fully_charged = 1,
+		.charge_inhibited = 0, .warn = 0, .critical = 0, .health_good = 1,
+		.adapter_family = 0xe0004000u, .adapter_watts = 3,
+		.adapter_nom_mv = sheng_battmgr_adapter_nominal_mv(5111), .adapter_ma = 500,
+		.ac_pending_drop = 0,
+	};
+	/* First publish always notifies */
+	assert(sheng_battmgr_should_notify_status(NULL, &base, 0, 1000u, 0u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 1);
+	assert(sheng_battmgr_should_notify_status(&base, &base, 0, 1000u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 1);
+	/* Jitter-only ticks (5100 <-> 5111 <-> 5126 mV -> 5000 mV) suppressed below 30s heartbeat */
+	ShengBatteryStatusKey jitter = base;
+	jitter.adapter_nom_mv = sheng_battmgr_adapter_nominal_mv(5126);
+	assert(sheng_battmgr_should_notify_status(&base, &jitter, 1, 3070u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 0);
+	assert(sheng_battmgr_should_notify_status(&base, &jitter, 1, 30999u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 0);
+	/* Non-monotonic timestamp safety (now < last) does not falsely trigger */
+	assert(sheng_battmgr_should_notify_status(&base, &jitter, 1, 500u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 0);
+	/* 30s heartbeat fires cleanly */
+	assert(sheng_battmgr_should_notify_status(&base, &jitter, 1, 31000u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 1);
+	/* Real state changes (percent, charging, external, adapter) trigger immediately */
+	ShengBatteryStatusKey changed = base;
+	changed.percent = 99;
+	assert(sheng_battmgr_should_notify_status(&base, &changed, 1, 2000u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 1);
+	changed = base; changed.charging = 1;
+	assert(sheng_battmgr_should_notify_status(&base, &changed, 1, 2000u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 1);
+	changed = base; changed.external = 0;
+	assert(sheng_battmgr_should_notify_status(&base, &changed, 1, 2000u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 1);
+	changed = base; changed.adapter_nom_mv = 9000;
+	assert(sheng_battmgr_should_notify_status(&base, &changed, 1, 2000u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 1);
+	changed = base; changed.adapter_watts = 67;
+	assert(sheng_battmgr_should_notify_status(&base, &changed, 1, 2000u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 1);
+	changed = base; changed.adapter_family = 0xe000400au;
+	assert(sheng_battmgr_should_notify_status(&base, &changed, 1, 2000u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 1);
+	changed = base; changed.ac_pending_drop = 1;
+	assert(sheng_battmgr_should_notify_status(&base, &changed, 1, 2000u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 1);
+	assert(sheng_battmgr_should_notify_status(&base, NULL, 1, 35000u, 1000u, SHENG_BATTMGR_STATUS_HEARTBEAT_MS) == 0);
+
+	printf("PASS: battery_snapshot_host (single-cell BP4G + Mac SDP + 50W Qi + prop 11 + WLS 0x47 + nominal mV + status notify)\n");
 	return 0;
 }

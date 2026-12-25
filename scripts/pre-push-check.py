@@ -199,8 +199,9 @@ def check_configs():
             if tok not in m.group(1):
                 raise CheckFailure(f'BootDiagExport.c kern.{oid_name} missing required token {tok}')
     battery_src = (DEVICE / 'package/ShengBattery.cpp').read_text()
-    if 'AdapterPowerTier' not in battery_src:
-        raise CheckFailure('ShengBattery.cpp must publish AdapterPowerTier in AdapterDetails')
+    for token in ('AdapterPowerTier', 'sheng_battmgr_adapter_nominal_mv', 'sheng_battmgr_should_notify_status'):
+        if token not in battery_src:
+            raise CheckFailure(f'ShengBattery.cpp missing required storm-guard symbol: {token}')
     hid_event_abi = json.loads((DEVICE / 'scripts/hid-event-service-24A446-v57ap.json').read_text())
     if '__ZN10IOHIDEvent16temperatureEventEyij' not in hid_event_abi.get('bindings', {}):
         raise CheckFailure('hid-event-service-24A446-v57ap.json missing IOHIDEvent::temperatureEvent binding')

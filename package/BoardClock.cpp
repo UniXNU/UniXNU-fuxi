@@ -110,15 +110,22 @@ bool acquireRtcForSample() {
 
 // Maps the arbiter and finds the two peripherals, once. The write channel is mapped only when storing is asked for and allowed.
 bool openArbiter() {
-    if (gOpened) return gRtc >= 0;
-    gOpened = true;
+    if (__atomic_load_n(&gOpened, __ATOMIC_ACQUIRE)) return gRtc >= 0;
     gArbiter.ee = 0;
-    if (!mapWindow(gCore, kSpmiCore, 0x3000) || !mapWindow(gCnfg, kSpmiCnfg, 0x4000)) {flag(kNoArbiter); return false;}
+    if (!mapWindow(gCore, kSpmiCore, 0x3000) || !mapWindow(gCnfg, kSpmiCnfg, 0x4000)) {
+        flag(kNoArbiter);
+        __atomic_store_n(&gOpened, true, __ATOMIC_RELEASE);
+        return false;
+    }
     gArbiter.core = gCore.va;
     gArbiter.cnfg = gCnfg.va;
     const uint32_t version = gCore.va[0], apids = gCore.va[BR_FEATURES / 4] & BR_FEATURES_APIDS_MASK;
     if (version < BR_VERSION_V7_MIN || version >= BR_VERSION_V8_MIN || !apids || apids > 1024 ||
-        !mapWindow(gObs, kSpmiObs, ((uint64_t)BR_OBS_APID_STRIDE * apids + 0xfff) & ~0xfffull)) {flag(kNoArbiter); return false;}
+        !mapWindow(gObs, kSpmiObs, ((uint64_t)BR_OBS_APID_STRIDE * apids + 0xfff) & ~0xfffull)) {
+        flag(kNoArbiter);
+        __atomic_store_n(&gOpened, true, __ATOMIC_RELEASE);
+        return false;
+    }
     gRtc = bc_find(&gArbiter, apids, BC_RTC_PPID, &gRtcOwner);
     gSdam = bc_find(&gArbiter, apids, BC_SDAM_PPID, &gSdamOwner);
     native_board_clock[2] = gRtc < 0 ? 0xffff : (uint32_t)gRtc | (uint32_t)gRtcOwner << 16;
@@ -126,6 +133,7 @@ bool openArbiter() {
     if ((gMode & kStore) && gSdam >= 0 && gSdamOwner == gArbiter.ee)
         mapWindow(gChannel, kSpmiChn + (uint64_t)BR_CHNL_APID_STRIDE * (uint32_t)gSdam, BR_CHNL_APID_STRIDE);
     flag(kMapped);
+    __atomic_store_n(&gOpened, true, __ATOMIC_RELEASE);
     return gRtc >= 0;
 }
 
@@ -215,7 +223,7 @@ extern "C" unsigned sheng_board_clock_row(char *row, unsigned size) {
 // True when PMK8550 hardware RTC is explicitly enabled via board-clock!=0 and mapped.
 extern "C" bool fuxi_board_clock_monotonic_active(void) {
     if (!clockMode()) return false;
-    if (!gOpened) {
+    if (!__atomic_load_n(&gOpened, __ATOMIC_ACQUIRE)) {
         if (!acquireRtcForSample()) return false;
         (void)openArbiter();
         leave();

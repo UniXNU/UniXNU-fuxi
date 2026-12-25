@@ -43,6 +43,7 @@ extern "C" {
 #define SHENG_AC_DEBOUNCE_STEP_MS 500u
 #define SHENG_AC_DEBOUNCE_MIN_STEP_MS 450u
 #define SHENG_AC_DEBOUNCE_CONFIRMS 2u
+#define SHENG_BATTMGR_STATUS_HEARTBEAT_MS 30000u
 
 enum {
     BmStatus, BmPresent, BmCapacity, BmVoltage, BmCurrent, BmTemperature, BmCharge,
@@ -117,6 +118,22 @@ typedef struct {
     uint64_t last_confirm_ms;
 } ShengAcDebounce;
 
+typedef struct {
+    int percent;
+    int external;
+    int charging;
+    int fully_charged;
+    int charge_inhibited;
+    int warn;
+    int critical;
+    int health_good;
+    uint32_t adapter_family;
+    int adapter_watts;
+    int adapter_nom_mv;
+    int adapter_ma;
+    int ac_pending_drop;
+} ShengBatteryStatusKey;
+
 enum {BmAcDebounceStable = 0, BmAcDebouncePending = 1};
 enum {BmIgnored = 0, BmAnswer = 1, BmCycleDone = 2, BmNotified = 3, BmEnabled = 4};
 
@@ -137,6 +154,13 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s);
 int sheng_battmgr_max_capacity_percent(int full_mah, int design_mah);
 const char *sheng_battmgr_adapter_description(uint32_t adapter_family);
 uint32_t sheng_battmgr_adapter_power_tier(int adapter_watts);
+int sheng_battmgr_adapter_nominal_mv(int raw_mv);
+int sheng_battmgr_should_notify_status(const ShengBatteryStatusKey *prev,
+                                       const ShengBatteryStatusKey *cur,
+                                       int has_prev,
+                                       uint64_t now_ms,
+                                       uint64_t last_notify_ms,
+                                       uint64_t heartbeat_ms);
 
 void sheng_battmgr_ac_debounce_init(ShengAcDebounce *d);
 int sheng_battmgr_ac_debounce(ShengAcDebounce *d, int external_known, int raw_external,

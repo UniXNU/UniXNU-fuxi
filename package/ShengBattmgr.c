@@ -813,3 +813,46 @@ uint32_t sheng_battmgr_adapter_power_tier(int adapter_watts)
     if (adapter_watts <= 7) return 1u;
     return 2u;
 }
+
+int sheng_battmgr_adapter_nominal_mv(int raw_mv)
+{
+    if (raw_mv <= 0) return 0;
+    /* Snap USB Power Delivery 3.0 fixed PDO rails (5V/9V/12V/15V/20V) within +/-10% ADC tolerance. */
+    if (raw_mv >= 4400 && raw_mv <= 5600) return 5000;
+    if (raw_mv >= 8200 && raw_mv <= 9800) return 9000;
+    if (raw_mv >= 11200 && raw_mv <= 12800) return 12000;
+    if (raw_mv >= 14200 && raw_mv <= 15800) return 15000;
+    if (raw_mv >= 19000 && raw_mv <= 21000) return 20000;
+    /* Quantize PPS / Qi intermediate voltages to nearest 500 mV to suppress mV ADC jitter. */
+    return (int)((((int64_t)raw_mv + 250) / 500) * 500);
+}
+
+int sheng_battmgr_should_notify_status(const ShengBatteryStatusKey *prev,
+                                       const ShengBatteryStatusKey *cur,
+                                       int has_prev,
+                                       uint64_t now_ms,
+                                       uint64_t last_notify_ms,
+                                       uint64_t heartbeat_ms)
+{
+    if (!cur) return 0;
+    if (!has_prev || !prev) return 1;
+    if (prev->percent != cur->percent ||
+        prev->external != cur->external ||
+        prev->charging != cur->charging ||
+        prev->fully_charged != cur->fully_charged ||
+        prev->charge_inhibited != cur->charge_inhibited ||
+        prev->warn != cur->warn ||
+        prev->critical != cur->critical ||
+        prev->health_good != cur->health_good ||
+        prev->adapter_family != cur->adapter_family ||
+        prev->adapter_watts != cur->adapter_watts ||
+        prev->adapter_nom_mv != cur->adapter_nom_mv ||
+        prev->adapter_ma != cur->adapter_ma ||
+        prev->ac_pending_drop != cur->ac_pending_drop) {
+        return 1;
+    }
+    if (now_ms >= last_notify_ms && now_ms - last_notify_ms >= heartbeat_ms) {
+        return 1;
+    }
+    return 0;
+}
