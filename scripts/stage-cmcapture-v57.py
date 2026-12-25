@@ -19,11 +19,13 @@ AVFCapture / CameraUI disassembly and /System/Library/ImagingNetworks/):
       * DeepFusion / DeepZoom / DeferredProcessing / RawNightMode (H18.E5)
       * LensSmudgeDetection (smudgenet-v1.H18.E5) & SmartCamera (smartcam_5_2_0.H18.E5)
       * Portrait & Cinematic Video ANE depth/matting pipelines
+  - Apple M2M / SoftISP host-GPU RAW demosaic (AppleM2ScalerCSC _m2mController is physically
+      absent on SM8550 -> PyramidStageV4.m:868 err=-73339 / BWGraph.m:1397 err=-666; SM8550
+      runs pure-hardware Titan 780 IFE780+IPE680+BPS680 ISP YUV output instead of Apple SoftISP).
   - Pearl / TrueDepth IR projector (physically absent on Xiaomi 13 SM8550).
 
 Non-ANE GPU/ISP/VPU capabilities are explicitly preserved:
   - BWNRFProcessorController (stillImageNoiseReductionAndFusionScheme=5, NRFParameters v4)
-  - SWFR (SWFRVersion=2, SWFRSupported=True) & SoftISP (softISPSupported=True)
   - MattingParameters.Version=2 (asserted >= 2 by FigCapturePhotonicEngineSinkPipeline)
   - Wide / UltraWide / DualWide / Front cameras, Photo, Video (720p/1080p/4K), Slo-Mo,
     Pano, Live Photo, Flash, HEVC, SmartHDR, AutoFocus, FaceTracking, WideColor, OIS, EIS.
@@ -107,9 +109,14 @@ ANE_FORMAT_BOOL_KEYS: frozenset[str] = frozenset({
     'StudioAndContourPreviewRenderingSupported',
     'ZeroShutterLagWithDepthSupported',
     'ConfigureForDepthDataDelivery',
+    # Apple M2M / SoftISP RAW demosaic (AppleM2ScalerCSC absent on SM8550; pure Titan 780 HW ISP YUV used)
+    'SWFRSupported',
+    'ConfigureForSoftISPSupport',
+    'SushiRawSupported',
+    'TemporalNoiseReductionRawEnabled',
 })
 
-# CommonSettings keys in AVCaptureSession.plist that require ANE H18.E5 or Pearl IR.
+# CommonSettings keys in AVCaptureSession.plist that require ANE H18.E5, AppleM2ScalerCSC SoftISP, or Pearl IR.
 COMMON_SETTINGS_OVERRIDES: dict[str, object] = {
     'LensSmudgeDetectionSupported': False,
     'SmartStyleRenderingVersion': 0,
@@ -119,6 +126,8 @@ COMMON_SETTINGS_OVERRIDES: dict[str, object] = {
     'SubjectRelightingPreviewVersion': 0,
     'SupportedSemanticSegmentationMatteURNs': [],
     'RGBIRStereoFusionThresholdsEnabled': False,
+    'softISPSupported': False,
+    'SWFRVersion': 0,
 }
 
 # CameraSetup.plist TuningParameters.Common ANE-only E5 inference version blocks to zero.
@@ -182,9 +191,9 @@ def transform_avcapture_session(data: dict) -> tuple[dict, dict[str, int]]:
         ddcfg['DeepFusionSupported'] = False
         stats['common_overrides'] = stats.get('common_overrides', 0) + 1
 
-    # Verify non-ANE GPU/SoftISP/SWFR capabilities remain intact.
-    if common.get('SWFRVersion') != 2 or common.get('softISPSupported') is not True:
-        raise ValueError('Non-ANE SWFR/SoftISP settings unexpectedly modified or missing')
+    # Verify pure-HW ISP path: Apple SoftISP/SWFR disabled while HEVC/pipelining remain intact.
+    if common.get('SWFRVersion') != 0 or common.get('softISPSupported') is not False:
+        raise ValueError('Apple SoftISP/SWFR settings unexpectedly left enabled on SM8550')
 
     devices = out.get('AVCaptureDevices')
     if not isinstance(devices, list):
@@ -442,14 +451,14 @@ def run_self_test() -> None:
         assert c['SupportedSemanticSegmentationMatteURNs'] == []
         assert c['DepthDataDeliveryConfigurations']['DeepFusionSupported'] is False
         assert c['DepthDataDeliveryConfigurations']['CapturePipeliningSupported'] is True
-        assert c['SWFRVersion'] == 2 and c['softISPSupported'] is True and c['HEVCPreferred'] is True
+        assert c['SWFRVersion'] == 0 and c['softISPSupported'] is False and c['HEVCPreferred'] is True
         photo = avc['AVCaptureDevices'][0]['MultiStream']['AVCaptureDeviceFormats']['Photo']
         assert photo['SmartStyleRenderingSupported'] is False
         assert photo['Variants']['Photo-10Bit']['SmartStyleRenderingSupported'] is False
         assert photo['Variants']['Photo-10Bit']['HighPhotoQualitySupported'] is True
         assert 'FSDNetCompanionFormat' not in photo
         assert photo['SupportedDepthDataFormats'] == []
-        assert photo['SWFRSupported'] is True and photo['ConfigureForSoftISPSupport'] is True
+        assert photo['SWFRSupported'] is False and photo['ConfigureForSoftISPSupport'] is False
         assert avc['AVCaptureDevices'][0]['MultiStream']['DepthDataFormats']['Common']['DepthSupported'] is False
 
         cs = plistlib.loads((out / 'V57/CameraSetup.plist').read_bytes())
@@ -465,7 +474,7 @@ def run_self_test() -> None:
             assert f12['SmartStyleRenderingSupported'] is False
             assert f12['ZeroShutterLagWithDepthSupported'] is False
             assert f12['SupportedDepthDataFormats'] == []
-            assert f12['ConfigureForSoftISPSupport'] is True
+            assert f12['ConfigureForSoftISPSupport'] is False
             assert fd['MultiStream']['DepthDataFormats']['Common']['DepthSupported'] is False
 
         assert len(report['files']) == 6
