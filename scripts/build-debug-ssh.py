@@ -436,6 +436,7 @@ def main() -> None:
                 'org.unixnu.fuxi.sh',
                 {
                     'com.apple.private.security.no-container': True,
+                    'com.apple.private.security.no-sandbox': True,
                     'platform-application': True,
                     'com.apple.private.logging.diagnostic': True,
                     'com.apple.diagnosticd.diagnostic': True,
@@ -444,6 +445,8 @@ def main() -> None:
                     'com.apple.springboard.launchapplications': True,
                     'com.apple.backboardd.launchapplications': True,
                     'com.apple.private.coreservices.canopenactivity': True,
+                    'com.apple.QuartzCore.global-capture': True,
+                    'com.apple.QuartzCore.displayable-context': True,
                 },
                 args.pagesize,
                 work,
