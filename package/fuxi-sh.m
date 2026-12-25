@@ -1617,6 +1617,11 @@ static int cmdOpenApp(int argc, char **argv) {
     }
 }
 
+static NSString *resolveIOSurfKey(void *iosLib, const char *symName, NSString *fallback) {
+    CFStringRef *p = (CFStringRef *)dlsym(iosLib, symName);
+    return (p && *p) ? (__bridge NSString *)(*p) : fallback;
+}
+
 static int cmdScreenshot(int argc, char **argv) {
     const char *outPath = (argc >= 2 && argv[1][0]) ? argv[1] : "/tmp/screen.ppm";
     bool toStdout = (strcmp(outPath, "-") == 0);
@@ -1669,21 +1674,40 @@ static int cmdScreenshot(int argc, char **argv) {
             }
         }
 
+        NSString *kW   = resolveIOSurfKey(iosLib, "kIOSurfaceWidth", @"IOSurfaceWidth");
+        NSString *kH   = resolveIOSurfKey(iosLib, "kIOSurfaceHeight", @"IOSurfaceHeight");
+        NSString *kBPE = resolveIOSurfKey(iosLib, "kIOSurfaceBytesPerElement", @"IOSurfaceBytesPerElement");
+        NSString *kBPR = resolveIOSurfKey(iosLib, "kIOSurfaceBytesPerRow", @"IOSurfaceBytesPerRow");
+        NSString *kAS  = resolveIOSurfKey(iosLib, "kIOSurfaceAllocSize", @"IOSurfaceAllocSize");
+        NSString *kPF  = resolveIOSurfKey(iosLib, "kIOSurfacePixelFormat", @"IOSurfacePixelFormat");
+        NSString *kG   = resolveIOSurfKey(iosLib, "kIOSurfaceIsGlobal", @"IOSurfaceIsGlobal");
+
         size_t bpr = (((size_t)width * 4u) + 63u) & ~63u;
         size_t allocSz = bpr * (size_t)height;
-        NSDictionary *props = @{
-            @"IOSurfaceWidth": @(width),
-            @"IOSurfaceHeight": @(height),
-            @"IOSurfaceBytesPerElement": @4,
-            @"IOSurfaceBytesPerRow": @(bpr),
-            @"IOSurfaceAllocSize": @(allocSz),
-            @"IOSurfacePixelFormat": @((uint32_t)'BGRA'),
-        };
-        CFTypeRef surf = surfCreate((__bridge CFDictionaryRef)props);
+        NSArray<NSDictionary *> *attempts = @[
+            @{ kW: @(width), kH: @(height), kBPE: @4, kBPR: @(bpr), kAS: @(allocSz), kPF: @((uint32_t)'BGRA'), kG: @YES },
+            @{ kW: @(width), kH: @(height), kBPE: @4, kBPR: @(bpr), kPF: @((uint32_t)'BGRA'), kG: @YES },
+            @{ kW: @(width), kH: @(height), kBPE: @4, kBPR: @(bpr), kAS: @(allocSz), kPF: @((uint32_t)'BGRA') },
+            @{ kW: @(width), kH: @(height), kBPE: @4, kPF: @((uint32_t)'BGRA') },
+            @{ kW: @(width), kH: @(height), kBPE: @4, kBPR: @(bpr), kPF: @((uint32_t)0) },
+        ];
+        CFTypeRef surf = NULL;
+        size_t attemptIdx = 0;
+        for (size_t i = 0; i < attempts.count; ++i) {
+            surf = surfCreate((__bridge CFDictionaryRef)attempts[i]);
+            if (surf) {
+                attemptIdx = i;
+                break;
+            }
+        }
         if (!surf) {
-            fprintf(stderr, "screenshot: IOSurfaceCreate(%dx%d) failed\n", width, height);
+            fprintf(stderr, "screenshot: IOSurfaceCreate(%dx%d bpr=%zu alloc=%zu) failed (sym kW=%d kG=%d)\n",
+                    width, height, bpr, allocSz,
+                    dlsym(iosLib, "kIOSurfaceWidth") != NULL,
+                    dlsym(iosLib, "kIOSurfaceIsGlobal") != NULL);
             return 1;
         }
+        (void)attemptIdx;
 
         renderDisp(0, CFSTR("LCD"), surf, 0, 0);
 
