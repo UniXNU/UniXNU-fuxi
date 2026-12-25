@@ -4,14 +4,19 @@
 #include <sys/systm.h>
 #include <sys/kauth.h>
 #include <sys/sysctl.h>
+#include <kern/clock.h>
+#include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
 
 #define BDE_DC __attribute__((section("__DATA_CONST,__const")))
 
 SYSCTL_DECL(_hw);
+SYSCTL_DECL(_kern);
 
 extern volatile int32_t native_dpu9_ubwc_mode __attribute__((weak_import));
 extern bool native_dpu_ubwc_ready(void) __attribute__((weak_import));
+extern bool fuxi_board_clock_monotonic_active(void) __attribute__((weak_import));
+extern int fuxi_board_clock_monotonic_usecs(uint64_t sample[2]) __attribute__((weak_import));
 
 static int unixnu_require_root(const struct sysctl_req *req) {
     if (!req->newptr) return 0;
@@ -65,3 +70,71 @@ static const char d_console_log[] BDE_DC =
 SYSCTL_PROC(_hw, OID_AUTO, unixnu_console_log,
             CTLTYPE_STRING | CTLFLAG_WR | CTLFLAG_LOCKED, NULL, 0,
             unixnu_console_log, "A", d_console_log);
+
+// Monotonic clock sysctls expected by PerfPowerServices (PLTimeReferenceKernel) and locationd.
+// Uses PMK8550 hardware RTC when board-clock!=0 is active, otherwise 1-us mach_continuous_time().
+static int fuxi_read_monotonic_clock(uint64_t sample[2]) {
+    if (&fuxi_board_clock_monotonic_active && fuxi_board_clock_monotonic_active() &&
+        &fuxi_board_clock_monotonic_usecs) {
+        return fuxi_board_clock_monotonic_usecs(sample);
+    }
+    const uint64_t cont = mach_continuous_time();
+    const uint64_t abs_ticks = mach_absolute_time();
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(cont, &ns);
+    sample[0] = ns / 1000ULL;
+    sample[1] = abs_ticks;
+    return 0;
+}
+
+static int fuxi_sysctl_monotonicclock_usecs SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+    uint64_t sample[2] = {0, 0};
+    const size_t size = req->oldlen > sizeof(sample[0]) ? sizeof(sample) : sizeof(sample[0]);
+    if (req->oldptr != USER_ADDR_NULL) {
+        const int error = fuxi_read_monotonic_clock(sample);
+        if (error) return error;
+    }
+    return SYSCTL_OUT(req, sample, size);
+}
+
+static int fuxi_sysctl_monotonicclock_rate_usecs SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+    const uint64_t rate = (&fuxi_board_clock_monotonic_active && fuxi_board_clock_monotonic_active())
+        ? 1000000ULL
+        : 1ULL;
+    return SYSCTL_OUT(req, &rate, sizeof(rate));
+}
+
+static int fuxi_sysctl_monotoniclock_offset_usecs SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+    uint64_t offset = 0;
+    if (req->oldptr != USER_ADDR_NULL) {
+        uint64_t sample[2] = {0, 0};
+        const int error = fuxi_read_monotonic_clock(sample);
+        if (error) return error;
+        clock_sec_t secs = 0;
+        clock_usec_t usecs = 0;
+        clock_get_calendar_microtime(&secs, &usecs);
+        const uint64_t cal_us = (uint64_t)secs * 1000000ULL + (uint64_t)usecs;
+        offset = cal_us >= sample[0] ? (cal_us - sample[0]) : 0ULL;
+    }
+    return SYSCTL_OUT(req, &offset, sizeof(offset));
+}
+
+static const char d_monotonicclock_usecs[] BDE_DC =
+    "Monotonic clock microseconds with optional Mach absolute time sample";
+static const char d_monotonicclock_rate_usecs[] BDE_DC =
+    "Monotonic clock resolution in microseconds";
+static const char d_monotoniclock_offset_usecs[] BDE_DC =
+    "Calendar minus monotonic clock offset in microseconds";
+
+SYSCTL_PROC(_kern, OID_AUTO, monotonicclock_usecs,
+            CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+            fuxi_sysctl_monotonicclock_usecs, "Q", d_monotonicclock_usecs);
+SYSCTL_PROC(_kern, OID_AUTO, monotonicclock_rate_usecs,
+            CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+            fuxi_sysctl_monotonicclock_rate_usecs, "Q", d_monotonicclock_rate_usecs);
+SYSCTL_PROC(_kern, OID_AUTO, monotoniclock_offset_usecs,
+            CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+            fuxi_sysctl_monotoniclock_offset_usecs, "Q", d_monotoniclock_offset_usecs);

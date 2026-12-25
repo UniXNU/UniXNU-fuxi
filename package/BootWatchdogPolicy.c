@@ -34,13 +34,14 @@ static const char policy_tail[] __attribute__((section("__DATA_CONST,__const")))
 // com.apple.ProtectedCloudKeySyncing — fuxi has active pure-kernel camera, SDX70 CommCenter,
 // GNSS locationd, AppleAuthStore auth/iCloud/APNS, and native battery/thermal reporting.
 // Always-disabled daemons whose Apple hardware (SEP FairPlay / GF2, U2/Rose UWB, macOS FSKit,
-// Apple Always-On Sensor) does not exist on SM8550 Xiaomi 13. Kept separate from lite_jobs[]
-// so disabling lite=0 does not re-enable crash-looping hardware-absent daemons (notably lskdd,
-// whose launchd throttling deadlocks mediaplaybackd PKDGetSystemCPC sync XPC); individual
+// Apple Always-On Sensor, MagSafe/Centauri NFC) does not exist on SM8550 Xiaomi 13. Kept separate
+// from lite_jobs[] so disabling lite=0 does not re-enable crash-looping hardware-absent daemons
+// (notably lskdd, whose launchd throttling deadlocks mediaplaybackd PKDGetSystemCPC sync XPC,
+// and centaurid, which loops every 10 s after Chip::hasHardware: no, builtIn: no); individual
 // labels remain overridable via enable-jobs=.
 static const char always_disabled_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
     "com.apple.fairplayd.H2,com.apple.fairplayd.A2,com.apple.lskdd,com.apple.nearbyd,"
-    "com.apple.filesystems.fskitd,com.apple.aonsensed";
+    "com.apple.filesystems.fskitd,com.apple.aonsensed,com.apple.centaurid";
 
 static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
     "com.apple.photoanalysisd,com.apple.mediaanalysisd,com.apple.mediastream.mstreamd,"
@@ -58,11 +59,16 @@ static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
 // Switches that UniXNU-sheng enables only on macOS (platform-sleep, thermal-level, board-clock)
 // stay gated to XNU_TARGET_OS_OSX; armcpu-edge=1 and armcpu-psci-idle=2 are enabled on iOS 27
 // independently of platform-sleep to restore E/P cluster scheduling, goldShed, and core power-down.
+// NOTE: vmm-hide is intentionally NOT set here because fuxi-vmm-present-proc-filter.patch defines
+// the complete 47-process iOS 27 native_vmm_hide_default[] (including Weather/WeatherWidget,
+// corebrightnessd, ControlCenter, wifip2pd, sharingd, rapportd, backboardd, CommCenter*, AppStore,
+// Music, jetpackassetd, audiomxd, cameracaptured); setting vmm-hide= here would override that list.
 char PE_builtin_boot_args[] =
     "owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=0 log=1 "
     "sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040 "
     "timebase-user=1 cs-lazy=1 boot-payload-release=1 "
     "thermal=1 thermal-ms=100 cpufreq-boost=1 gpu-pool=0 "
+    "gpu-dcvs-boost-ms=100 gpu-dcvs-hid-boost=1 "
     "gop-timed-present=1 vsync-fixed=0 kernel_stack_pages=2 acm_fastsim=1 "
     "wifi-aspm=1 native-ufs-ah8=15 armcpu-psci-idle=2 armcpu-edge=1 "
     "exec-env=iconservicesagent:CI_ENABLE_MPS=0 ci-mps=0 "

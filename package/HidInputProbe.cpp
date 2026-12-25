@@ -25,6 +25,7 @@ extern kmod_info_t g_kernel_kmod_info;
 extern "C" void native_hid_static_init(void) __asm__("__GLOBAL__sub_I_NativeHidInput.cpp");
 extern "C" void fuxi_spu_client_static_init(void) __asm__("__GLOBAL__sub_I_FuxiSpuClient.cpp");
 extern "C" void fuxi_hid_buttons_static_init(void) __asm__("__GLOBAL__sub_I_FuxiHidButtons.cpp");
+extern "C" void fuxi_hid_thermal_static_init(void) __asm__("__GLOBAL__sub_I_FuxiHidThermal.cpp");
 extern "C" void qcom_qsh_hid_static_init(void) __asm__("__GLOBAL__sub_I_QcomQshHidService.cpp");
 extern "C" IOService *native_hid_input_allocate(void);
 extern "C" IOService *native_hid_touch_allocate(void);
@@ -32,6 +33,7 @@ extern "C" IOService *qcom_qsh_sensor_device_allocate(int kind);
 extern "C" IOService *qcom_qsh_als_hid_allocate(void);
 extern "C" void qcom_qsh_stamp_proximity_driver(IOService *proxDevice);
 extern "C" IOService *fuxi_hid_buttons_allocate(void);
+extern "C" IOService *fuxi_hid_thermal_allocate(unsigned index);
 extern "C" void fuxi_buttons_probe(void);
 extern "C" void fuxi_sleep_probe(void);   // FuxiSleep.cpp, ArmCpu platform-sleep=1 wake board hook
 extern "C" void fuxi_haptics_probe(void); // FuxiHapticsProbe.cpp, PM8550B HAP525_HV LRA (default haptics=1; 0 disables)
@@ -260,11 +262,13 @@ void native_hid_input_probe(void) {
     }
     bool started = false;
     bool btnStarted = false;
+    unsigned thermStarted = 0;
     int btnMetaStatus = -1;
     if (native_hid_load_status == 0) {
         if (native_hid_class_sizes[2] == 0xc8) {
             if (void *btnHandle = OSMetaClass::preModLoad(g_kernel_kmod_info.name)) {
                 fuxi_hid_buttons_static_init();
+                fuxi_hid_thermal_static_init();
                 btnMetaStatus = OSMetaClass::postModLoad(btnHandle);
                 if (!btnMetaStatus) {
                     IOService *platform = IOService::getPlatform();
@@ -275,6 +279,17 @@ void native_hid_input_probe(void) {
                     if (!btnStarted && buttons) {
                         if (btnAttached) buttons->detach(platform);
                         OSSafeReleaseNULL(buttons);
+                    }
+                    for (unsigned t = 0; t < 2u; ++t) {
+                        IOService *therm = fuxi_hid_thermal_allocate(t);
+                        bool tValid = therm && therm->metaCast("IOHIDEventService") && therm->init();
+                        bool tAttached = tValid && platform && therm->attach(platform);
+                        if (tAttached && therm->start(platform)) {
+                            thermStarted |= 1u << t;
+                        } else if (therm) {
+                            if (tAttached) therm->detach(platform);
+                            OSSafeReleaseNULL(therm);
+                        }
                     }
                 }
             }
@@ -373,10 +388,10 @@ void native_hid_input_probe(void) {
         OSSafeReleaseNULL(match);
     }
     native_hid_stage = 3;
-    printf("[fuxi-hid] load=%d evt=%d res=%u devSize=%u evtSvcSize=%u meta=%d started=%u btnMeta=%d btnStarted=%u\n",
+    printf("[fuxi-hid] load=%d evt=%d res=%u devSize=%u evtSvcSize=%u meta=%d started=%u btnMeta=%d btnStarted=%u therm=%#x\n",
            native_hid_load_status, native_hid_matching_load_status, native_hid_resource_found,
            native_hid_class_sizes[4], native_hid_class_sizes[2], native_hid_input_meta_status,
-           started ? 1u : 0u, btnMetaStatus, btnStarted ? 1u : 0u);
+           started ? 1u : 0u, btnMetaStatus, btnStarted ? 1u : 0u, thermStarted);
     native_hid_checkpoint();
 }
 

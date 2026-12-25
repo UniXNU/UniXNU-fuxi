@@ -806,3 +806,10 @@ int sheng_battmgr_should_request_user_active(int power_change, int wake_on_ac, i
     if (!wake_on_ac && panel_off) return 0;
     return 1;
 }
+
+uint32_t sheng_battmgr_adapter_power_tier(int adapter_watts)
+{
+    if (adapter_watts <= 0) return 0u;
+    if (adapter_watts <= 7) return 1u;
+    return 2u;
+}

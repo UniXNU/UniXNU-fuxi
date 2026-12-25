@@ -333,6 +333,7 @@ def main():
         'enum {\n'
         '    kIOHIDEventTypeNULL = 0,\n'
         '    kIOHIDEventTypeAmbientLightSensor = 12,\n'
+        '    kIOHIDEventTypeTemperature = 15,\n'
         '};\n'
         'enum {\n'
         '    kIOHIDEventOptionNone = 0,\n'
@@ -358,6 +359,9 @@ def main():
     btn_obj = OUT / 'FuxiHidButtons.o'
     compile_from_record(cxx_rec, pkg / 'FuxiHidButtons.cpp', btn_obj, extra=hid_inc, is_cpp=True)
 
+    therm_obj = OUT / 'FuxiHidThermal.o'
+    compile_from_record(cxx_rec, pkg / 'FuxiHidThermal.cpp', therm_obj, extra=[*hid_inc, '-I', pkg], is_cpp=True)
+
     qsh_hid_obj = OUT / 'QcomQshHidService.o'
     compile_from_record(
         cxx_rec,
@@ -376,7 +380,11 @@ def main():
         ios_sdk,
     )
     hid_event_bindings, hid_event_slots, hid_event_bind_objs = bind_hid_abi_multi(
-        [(btn_obj, '__ZTV14FuxiHidButtons'), (qsh_hid_obj, '__ZTV20QcomQshAlsHidService')],
+        [
+            (btn_obj, '__ZTV14FuxiHidButtons'),
+            (therm_obj, '__ZTV14FuxiHidThermal'),
+            (qsh_hid_obj, '__ZTV20QcomQshAlsHidService'),
+        ],
         hid_event_abi,
         '17IOHIDEventService',
         {'__ZN17IOHIDEventService10gMetaClassE', '__ZTV17IOHIDEventService'},
@@ -387,15 +395,17 @@ def main():
 
     hid_late = OUT / 'NativeHidInput.late.o'
     btn_late = OUT / 'FuxiHidButtons.late.o'
+    therm_late = OUT / 'FuxiHidThermal.late.o'
     qsh_hid_late = OUT / 'QcomQshHidService.late.o'
     strip_mod_init(llvm, nhi_obj, hid_late, 'NativeHidInput.cpp')
     strip_mod_init(llvm, btn_obj, btn_late, 'FuxiHidButtons.cpp')
+    strip_mod_init(llvm, therm_obj, therm_late, 'FuxiHidThermal.cpp')
     strip_mod_init(llvm, qsh_hid_obj, qsh_hid_late, 'QcomQshHidService.cpp')
 
     # 3. Core board probes, sleep, power policy, SCM, touch, haptics, flash.
     core_objects = [
         hid_late, *hid_bind_objs,
-        btn_late, qsh_hid_late, *hid_event_bind_objs,
+        btn_late, therm_late, qsh_hid_late, *hid_event_bind_objs,
     ]
     touch_inc = ['-I', pkg, '-I', fts_dir, '-I', geni_spi_dir]
     pmic_inc = ['-I', pkg, '-I', plat, '-I', plat / 'pmic']

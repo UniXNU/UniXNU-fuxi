@@ -141,7 +141,7 @@ main(void)
 	assert(sheng_battmgr_max_capacity_percent(4700, 4500) == 100);
 	assert(sheng_battmgr_max_capacity_percent(1, 4500) == 1);
 
-	/* 2. AdapterDetails.Description mapping including Qi wireless */
+	/* 2. AdapterDetails.Description & AdapterPowerTier mapping */
 	assert(strcmp(sheng_battmgr_adapter_description(0xe000400bu), "wireless charger") == 0);
 	assert(strcmp(sheng_battmgr_adapter_description(0xe000400au), "pd charger") == 0);
 	assert(strcmp(sheng_battmgr_adapter_description(0xe0004004u), "usb charger") == 0);
@@ -149,6 +149,13 @@ main(void)
 	assert(strcmp(sheng_battmgr_adapter_description(0xe0004000u), "usb host") == 0);
 	assert(strcmp(sheng_battmgr_adapter_description(0xe0004005u), "usb host") == 0);
 	assert(strcmp(sheng_battmgr_adapter_description(0xe0004007u), "unknown") == 0);
+	assert(sheng_battmgr_adapter_power_tier(-5) == 0u);
+	assert(sheng_battmgr_adapter_power_tier(0) == 0u);
+	assert(sheng_battmgr_adapter_power_tier(1) == 1u);
+	assert(sheng_battmgr_adapter_power_tier(6) == 1u);
+	assert(sheng_battmgr_adapter_power_tier(7) == 1u);
+	assert(sheng_battmgr_adapter_power_tier(8) == 2u);
+	assert(sheng_battmgr_adapter_power_tier(67) == 2u);
 
 	/* 3. Single-cell BP4G MiPPS 67W charging snapshot (no 50% halving, mAh unit preserved, prop 11 ceiling) */
 	ShengBattmgr bm;

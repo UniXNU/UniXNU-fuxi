@@ -92,6 +92,7 @@ extern "C" volatile int32_t native_charge_thermal_stats[16] __attribute__((weak_
 extern "C" volatile int32_t native_charger_stats[16] __attribute__((weak_import));
 extern "C" volatile uint32_t armcpu_cpu_init_completed __attribute__((weak_import));
 extern "C" volatile int32_t armcpu_psci[4] __attribute__((weak_import));
+extern "C" unsigned armcpu_stats_row(unsigned index, char *row, unsigned size) __attribute__((weak_import));
 extern "C" volatile uint32_t native_wifi_aspm[6] __attribute__((weak_import));
 extern "C" int native_ufs_ah8_control(int set, int value) __attribute__((weak_import));
 extern "C" volatile int32_t native_backlight_stats[16] __attribute__((weak_import));
@@ -158,6 +159,7 @@ extern "C" volatile int32_t native_mic_capture[8] __attribute__((weak_import));
 
 static IOService *pendingLegacyDisplay;
 static IOService *activeGOPPresenter, *activeGOPNub;
+static volatile uint32_t gActiveMaxLayers = 1u;
 static IOService *gpuHandoffPresenter;
 static IOService *activeLegacyDisplay;
 static IOMemoryMap *diagnosticAnchorMapping;
@@ -746,10 +748,14 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                (int)native_wifi_mhi[0], native_wifi_mhi[1], native_wifi_mhi[3], native_wifi_mhi[4], native_wifi_mhi[5],
                native_wifi_mhi[6], native_wifi_mhi[7], native_wifi_mhi[8]);
         const volatile uint32_t *d = native_legacy_direct;
-        printf("[fuxi-snap-io t=%us] touch n=%u raw=(%d,%d) hid=%u irq=%u/%u | dpu flips=%u fence=%u(max=%uus to=%u slow=%u) | hap=%d(%d+%d/%d) | bl=%d(pwr=%u dbv=%d tx=%d/%d rc=%d mdp=%dus st0=%x)\n",
+        printf("[fuxi-snap-io t=%us] touch n=%u raw=(%d,%d) hid=%u irq=%u/%u | dpu flips=%u boot=%u ubwc=%u/%u layers=%u fence=%u(max=%uus to=%u slow=%u) | hap=%d(%d+%d/%d) | bl=%d(pwr=%u dbv=%d tx=%d/%d rc=%d mdp=%dus st0=%x)\n",
                sec, native_touch_contacts, native_touch_last_x, native_touch_last_y,
                native_touch_hid_reports, native_touch_irq_stats[1], native_touch_irq_stats[2],
-               d[0], d[9], d[11], d[12], d[13],
+               d[0], d[8],
+               &native_dpu9_ubwc_diag ? native_dpu9_ubwc_diag[5] : 0u,
+               &native_dpu9_ubwc_diag ? native_dpu9_ubwc_diag[6] : 0u,
+               __atomic_load_n(&gActiveMaxLayers, __ATOMIC_RELAXED),
+               d[9], d[11], d[12], d[13],
                (int)native_haptics_stats[0], (int)native_haptics_stats[6],
                (int)native_haptics_stats[7], (int)native_haptics_stats[8],
                &native_backlight_stats ? (int)native_backlight_stats[0] : -99,
@@ -840,6 +846,12 @@ static void fuxiStallDiagThread(void *, wait_result_t) {
                    &native_ufs_ah8_control ? native_ufs_ah8_control(0, 0) : -1,
                    &fuxi_mm_rail_active_mask ? fuxi_mm_rail_active_mask() : 0u,
                    &fuxi_mm_rail_clients_mask ? fuxi_mm_rail_clients_mask() : 0u);
+            if (&armcpu_stats_row) {
+                char pbuf[256];
+                if (armcpu_stats_row(1u, pbuf, (unsigned)sizeof pbuf) > 0u) {
+                    printf("[fuxi-snap-pwr t=%us] %s\n", sec, pbuf);
+                }
+            }
         }
         {
             char abuf[256];
@@ -1159,12 +1171,13 @@ void native_legacy_display_late_probe(void) {
                     OSData *data = OSData::withBytes(type, sizeof(type));
                     if (displayTreeParent && data && nub->setProperty("device_type", data)) {
                         // Xiaomi 13 (fuxi) 6.36" panel active width is 66.28 mm (1080x2400 -> 414 ppi,
-                        // 1125x2436 -> 431 ppi, 1206x2622 V57AP native canvas -> 462 ppi). NativeLegacyDisplay::getDotPitch()
-                        // reads 4-byte LE "dot-pitch" from its provider nub so IOMFB, MobileGestalt main-screen-pitch,
-                        // and UIScreen._nativePointsPerMillimeter (UIKeyboardDockView globe placement) match hardware.
-                        unsigned canvasW = 1206;
+                        // 1125x2436 -> 431 ppi, 1206x2622 V57AP virtual canvas -> 462 ppi). Derive
+                        // dot-pitch from the actual active console width (video.v_width, overridable
+                        // via fuxi-canvas=) so IOMFB, MobileGestalt main-screen-pitch, and
+                        // UIScreen._nativePointsPerMillimeter match hardware.
+                        unsigned canvasW = static_cast<unsigned>(video.v_width);
                         PE_parse_boot_argn("fuxi-canvas", &canvasW, sizeof(canvasW));
-                        if (canvasW != 1080 && canvasW != 1125 && canvasW != 1170 && canvasW != 1206) canvasW = 1206;
+                        if (!canvasW || canvasW > 16384u) canvasW = static_cast<unsigned>(video.v_width);
                         const uint32_t dotPitch = (canvasW * 254u + 331u) / 663u;
                         if (OSData *pitchData = OSData::withBytes(&dotPitch, sizeof(dotPitch))) {
                             nub->setProperty("dot-pitch", pitchData);
@@ -1203,6 +1216,14 @@ void native_legacy_display_late_probe(void) {
                         activeLegacyDisplay = display;
                         activeGOPNub = nub;
                         native_legacy_stage = 10;
+                        if (OSObject *nlObj = display->copyProperty("IOMFBNumLayers")) {
+                            if (OSDictionary *nlDict = OSDynamicCast(OSDictionary, nlObj)) {
+                                if (OSNumber *maxNum = OSDynamicCast(OSNumber, nlDict->getObject("MaxNumLayers"))) {
+                                    __atomic_store_n(&gActiveMaxLayers, maxNum->unsigned32BitValue(), __ATOMIC_RELEASE);
+                                }
+                            }
+                            nlObj->release();
+                        }
                         {
                             unsigned gpu = 0;
                             PE_parse_boot_argn("fb-gpu", &gpu, sizeof gpu);

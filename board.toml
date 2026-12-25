@@ -162,6 +162,14 @@ text_fixups = [
   "VirtualAudio,173350,801d0035,1f2003d5",
   "VirtualAudio,1464e0,81870054,1f2003d5",
   "VirtualAudio,31caac,f80a0994,000080d2",
+  # V57AP (24A446) dasd -[_APRSMLFreezerRecommendation loadModel]: when loadTrialFreezerModel returns nil
+  # (freezer_app_ranking_model.mlmodelc absent on 24A446), branch to clean epilogue 0x1000b78e0 instead of
+  # passing nil to +[NSURL fileURLWithPath:] (restores functional dasd under lite=0 & fixes Preferences XPC hang).
+  "dasd,b7748,400200b4,c00c00b4",
+  # V57AP (24A446) WeatherUI -[MetalDeviceInfo supportXR10ForDevice:] & -[MetalDeviceInfo supportXR10]:
+  # hardcoded mov w0, #1; ret -> mov w0, #0; ret so WeatherUI uses native sRGB (Adreno 740 has no HW XR10).
+  "dyld_shared_cache_arm64e.28,39663e8,20008052,00008052",
+  "dyld_shared_cache_arm64e.28,39663f0,20008052,00008052",
 ]
 # Static switches (owner-staged-apps, owner-dataprotect, uefi-watchdog, timebase-user, cs-lazy,
 # armcpu-edge, armcpu-psci-idle, wifi-aspm, native-ufs-ah8, vsync-fixed, boot-payload-release,

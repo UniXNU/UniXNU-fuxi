@@ -732,12 +732,13 @@ class AppleSmartBattery : public IOPMPowerSource {
                 OSSafeReleaseNULL(key);
                 cdata->release();
             }
-            if (OSDictionary *adapter = OSDictionary::withCapacity(6)) {
+            if (OSDictionary *adapter = OSDictionary::withCapacity(7)) {
                 dictNumber(adapter, kIOPMPSAdapterDetailsFamilyKey, s.adapter_family);
                 if (s.external) {
                     dictNumber(adapter, kIOPMPSAdapterDetailsWattsKey, s.adapter_watts);
                     dictNumber(adapter, kIOPMPSAdapterDetailsVoltage, s.adapter_mv);
                     dictNumber(adapter, kIOPMPSAdapterDetailsAmperageKey, s.adapter_ma);
+                    dictNumber(adapter, "AdapterPowerTier", sheng_battmgr_adapter_power_tier(s.adapter_watts));
                     OSString *desc = OSString::withCString(sheng_battmgr_adapter_description(s.adapter_family));
                     if (desc) { adapter->setObject("Description", desc); desc->release(); }
                 }

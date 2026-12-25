@@ -136,6 +136,7 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s);
 
 int sheng_battmgr_max_capacity_percent(int full_mah, int design_mah);
 const char *sheng_battmgr_adapter_description(uint32_t adapter_family);
+uint32_t sheng_battmgr_adapter_power_tier(int adapter_watts);
 
 void sheng_battmgr_ac_debounce_init(ShengAcDebounce *d);
 int sheng_battmgr_ac_debounce(ShengAcDebounce *d, int external_known, int raw_external,

@@ -165,9 +165,12 @@ def check_configs():
         raise CheckFailure('scripts/prepare-fuxi-data-seed.py must seed /private/var/vm directory')
     for required_builtin in ('acm_fastsim=1', 'exec-env=iconservicesagent:CI_ENABLE_MPS=0', 'ci-mps=0', 'no-lc=1',
                              'gpu-owned-coherent=1', 'log=1', 'vsync-fixed=0', 'wifi-aspm=1',
-                             'native-ufs-ah8=15', 'armcpu-psci-idle=2', 'armcpu-edge=1'):
+                             'native-ufs-ah8=15', 'armcpu-psci-idle=2', 'armcpu-edge=1',
+                             'gpu-dcvs-boost-ms=100', 'gpu-dcvs-hid-boost=1', 'lite=0'):
         if required_builtin not in joined_policy:
             raise CheckFailure(f'BootWatchdogPolicy.c missing built-in switch: {required_builtin}')
+    if 'com.apple.centaurid' not in joined_policy:
+        raise CheckFailure('BootWatchdogPolicy.c always_disabled_jobs must disable hardware-absent com.apple.centaurid')
     boot_log = (DEVICE / 'package/BootLog.c').read_text()
     if 'FXUFSLOG' not in boot_log or 'native_ufs_log_open' not in boot_log:
         raise CheckFailure('BootLog.c must implement persistent FXUFSLOG via native_ufs_log_open/write/sync')
@@ -179,8 +182,16 @@ def check_configs():
     if len(vm_match.group(1)) > 767:
         raise CheckFailure(f'fuxi-vmm-present-proc-filter.patch native_vmm_hide_default exceeds 767 bytes: {len(vm_match.group(1))}')
     diag_export = (DEVICE / 'package/BootDiagExport.c').read_text()
-    if 'unixnu_dpu_ubwc_scanout' not in diag_export:
-        raise CheckFailure('BootDiagExport.c must export hw.unixnu_dpu_ubwc_scanout for NativeMetal UBWC 4.0')
+    for sym in ('unixnu_dpu_ubwc_scanout', 'monotonicclock_usecs',
+                'monotonicclock_rate_usecs', 'monotoniclock_offset_usecs'):
+        if sym not in diag_export:
+            raise CheckFailure(f'BootDiagExport.c must export {sym}')
+    battery_src = (DEVICE / 'package/ShengBattery.cpp').read_text()
+    if 'AdapterPowerTier' not in battery_src:
+        raise CheckFailure('ShengBattery.cpp must publish AdapterPowerTier in AdapterDetails')
+    hid_event_abi = json.loads((DEVICE / 'scripts/hid-event-service-24A446-v57ap.json').read_text())
+    if '__ZN10IOHIDEvent16temperatureEventEyij' not in hid_event_abi.get('bindings', {}):
+        raise CheckFailure('hid-event-service-24A446-v57ap.json missing IOHIDEvent::temperatureEvent binding')
 
     print(f'  OK: kernel_args={len(cmdline)}/1000 B, 16K/4K hybrid, VRR 120 Hz, NativeMetal, manifests valid')
 
@@ -260,6 +271,7 @@ def check_host_tests():
             ('gpu_ifpc_host', [tests_dir / 'gpu_ifpc_host.c'], ['-I', pkg]),
             ('fuxi_mm_rails_host', [tests_dir / 'fuxi_mm_rails_host.c'], ['-I', pkg]),
             ('fuxi_audio_capture_host', [tests_dir / 'fuxi_audio_capture_host.c', pkg / 'ShengAudioReach.c', pkg / 'ShengGpr.c'], ['-I', pkg]),
+            ('fuxi_hid_thermal_host', [tests_dir / 'fuxi_hid_thermal_host.c'], ['-I', pkg]),
             ('boot_reset_host', [tests_dir / 'boot_reset_host.c'], ['-I', pkg, '-lpthread']),
         ]
         for name, srcs, flags in c_tests:

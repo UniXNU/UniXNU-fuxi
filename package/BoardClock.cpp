@@ -30,12 +30,16 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
+#include <mach/mach_time.h>
+#include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
+#include <sys/errno.h>
 #include "BoardClock.h"
 
 extern "C" {
 // ArmDTPlatform. Either function may be null.
 void armdt_platform_clock_register(int (*read)(uint64_t *seconds), void (*set)(uint64_t seconds)) __attribute__((weak_import));
+int get_preemption_level(void);
 // [0] state bits (1 registered, 2 arbiter mapped, 4 the kernel asked for the time, 8 the system set the time, 0x10 the arbiter is
 // not the layout this code knows or did not map), [1] the board-clock argument, [2] the clock's APID | owner << 16 (APID 0xffff:
 // the arbiter maps no such peripheral), [3] the same for the SDAM, [4] result of the first read for the kernel (BoardClock.h results,
@@ -94,6 +98,15 @@ bool enter() {
     return false;
 }
 void leave() {__atomic_clear(&gBusy, __ATOMIC_RELEASE);}
+
+bool acquireRtcForSample() {
+    for (unsigned attempt = 0; ; ++attempt) {
+        if (!__atomic_test_and_set(&gBusy, __ATOMIC_ACQUIRE)) return true;
+        if (attempt == 5 || !ml_get_interrupts_enabled() || ml_at_interrupt_context() ||
+            get_preemption_level() != 0) return false;
+        IOSleep(1);
+    }
+}
 
 // Maps the arbiter and finds the two peripherals, once. The write channel is mapped only when storing is asked for and allowed.
 bool openArbiter() {
@@ -197,4 +210,29 @@ extern "C" unsigned sheng_board_clock_row(char *row, unsigned size) {
     uint32_t values[16];
     for (unsigned i = 0; i < 16; ++i) values[i] = native_board_clock[i];
     return bc_row(row, size, values);
+}
+
+// True when PMK8550 hardware RTC is explicitly enabled via board-clock!=0 and mapped.
+extern "C" bool fuxi_board_clock_monotonic_active(void) {
+    if (!clockMode()) return false;
+    if (!gOpened) {
+        if (!acquireRtcForSample()) return false;
+        (void)openArbiter();
+        leave();
+    }
+    return gRtc >= 0;
+}
+
+// Sample the PMK8550 1-Hz monotonic RTC counter paired with mach_absolute_time() when active.
+extern "C" int fuxi_board_clock_monotonic_usecs(uint64_t sample[2]) {
+    if (!sample || !clockMode()) return ENODEV;
+    if (!acquireRtcForSample()) return EBUSY;
+    uint32_t raw = 0;
+    const int rc = openArbiter() ? bc_counter(gObs.va, &gArbiter, gRtc, &raw) : BC_NOT_TRIED;
+    const uint64_t sampledAt = mach_absolute_time();
+    leave();
+    if (rc) return EIO;
+    sample[0] = uint64_t(raw) * 1000000ULL;
+    sample[1] = sampledAt;
+    return 0;
 }
