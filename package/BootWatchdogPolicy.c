@@ -33,13 +33,14 @@ static const char policy_tail[] __attribute__((section("__DATA_CONST,__const")))
 // com.apple.accountsd, com.apple.appleaccountd, com.apple.SecureBackupDaemon, or
 // com.apple.ProtectedCloudKeySyncing — fuxi has active pure-kernel camera, SDX70 CommCenter,
 // GNSS locationd, AppleAuthStore auth/iCloud/APNS, and native battery/thermal reporting.
-// Always-disabled daemons whose Apple hardware (SEP FairPlay, U2/Rose UWB, macOS FSKit,
+// Always-disabled daemons whose Apple hardware (SEP FairPlay / GF2, U2/Rose UWB, macOS FSKit,
 // Apple Always-On Sensor) does not exist on SM8550 Xiaomi 13. Kept separate from lite_jobs[]
-// so disabling lite=0 does not re-enable crash-looping hardware-absent daemons; individual
+// so disabling lite=0 does not re-enable crash-looping hardware-absent daemons (notably lskdd,
+// whose launchd throttling deadlocks mediaplaybackd PKDGetSystemCPC sync XPC); individual
 // labels remain overridable via enable-jobs=.
 static const char always_disabled_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
-    "com.apple.fairplayd.H2,com.apple.fairplayd.A2,com.apple.nearbyd,com.apple.filesystems.fskitd,"
-    "com.apple.aonsensed";
+    "com.apple.fairplayd.H2,com.apple.fairplayd.A2,com.apple.lskdd,com.apple.nearbyd,"
+    "com.apple.filesystems.fskitd,com.apple.aonsensed";
 
 static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
     "com.apple.photoanalysisd,com.apple.mediaanalysisd,com.apple.mediastream.mstreamd,"
@@ -49,7 +50,7 @@ static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
     "com.apple.mobile.obliteration,com.apple.coreduetd,com.apple.perfpowermetricd,"
     "com.apple.siriinferenced,com.apple.siriknowledged,com.apple.siriactionsd,"
     "com.apple.duetexpertd,com.apple.modelcatalogd,com.apple.coresymbolicationd,"
-    "com.apple.pfd,com.apple.lskdd";
+    "com.apple.pfd";
 
 // Always-on board switches (pexpert/gen/bootargs.c reads these after the bootloader command line,
 // which always wins so any switch can be overridden at boot). Keeps board.toml kernel_args well
