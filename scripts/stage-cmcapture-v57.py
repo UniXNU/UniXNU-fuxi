@@ -302,6 +302,22 @@ def stage_v57_overlay(os_root: Path, output_dir: Path, use_plutil: bool = True) 
         'stats': cs_stats,
     }
 
+    # 5. Copy all remaining untouched V57 files verbatim so XNU bindfs MNT_UNION
+    #    readdir() exposes the full V57 directory (e.g. BackWide/BackSuperWide/Front
+    #    IQTuning, ModuleConfig, SDOFRenderingParameters, Infrared/Metadata DeviceInfoBase).
+    for src in sorted(src_v57.iterdir()):
+        if not src.is_file() or src.name in files_report:
+            continue
+        dst = out_v57 / src.name
+        shutil.copy2(src, dst)
+        dst.chmod(0o644)
+        raw = dst.read_bytes()
+        files_report[src.name] = {
+            'sha256': hashlib.sha256(raw).hexdigest(),
+            'bytes': len(raw),
+            'passthrough': True,
+        }
+
     report = {
         'overlay_prefix': 'cmcapture-v57',
         'mount_point': '/System/Library/PrivateFrameworks/CMCapture.framework/V57',
