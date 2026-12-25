@@ -502,15 +502,8 @@ static bool fuxiGpuOobAcquire(void *) {
     return ifpcOobAcquire(nullptr, &tookRef) == 0;
 }
 static void fuxiGpuOobRelease(void *) {
+    if (__atomic_load_n(&gIfpc.state.oob_refcount, __ATOMIC_ACQUIRE) == 0u) return;
     ifpcOobRelease(nullptr, 1);
-}
-__attribute__((noinline)) int ifpcKeepaliveAcquire() {
-    const sheng_gpu_ifpc_guard_ops ops{&kIfpcOps, gmuWrAt, ifpcIrqDisable, ifpcIrqRestore, nullptr, nullptr};
-    return sheng_gpu_ifpc_keepalive_acquire(&ops, nullptr, &gIfpc.ka);
-}
-__attribute__((noinline)) int ifpcKeepaliveRelease() {
-    const sheng_gpu_ifpc_guard_ops ops{&kIfpcOps, gmuWrAt, ifpcIrqDisable, ifpcIrqRestore, nullptr, nullptr};
-    return sheng_gpu_ifpc_keepalive_release(&ops, nullptr, &gIfpc.ka);
 }
 __attribute__((noinline)) void ifpcKeepaliveClearIfIdle() {
     const sheng_gpu_ifpc_guard_ops ops{&kIfpcOps, gmuWrAt, ifpcIrqDisable, ifpcIrqRestore, nullptr, nullptr};
