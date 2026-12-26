@@ -278,20 +278,24 @@ index 815dfc5..a1dd133 100644
  	/* We only need to migrate threads if this is the last active or last recommended processor in the pset */
  	if (pset->online_processor_count == 0 || !pset_is_recommended(pset)) {
  		atomic_bitmap_clear(sched_edge_available_pset_bitmask, pset->pset_id, memory_order_relaxed);
-@@ -4846,6 +4988,19 @@ sched_edge_pset_peek_steal_possible(
+@@ -4846,6 +4988,23 @@ sched_edge_pset_peek_steal_possible(
  		bitmap_t populated_queues = os_atomic_load(steal_silo->sess_populated_steal_queues, relaxed);
  		int highest_populated_bucket = lsb_first(populated_queues);
  		if (highest_populated_bucket != -1) {
 +#if __AMP__
-+			/* sheng R5: keep E-preferred UT/BG threads on A510 (VDD_APC0) instead of stealing onto
-+			 * Gold (VDD_APC1) while a GPU renderer is active on Prime X3. */
++			/* sheng R5 + fuxi power-save: keep E-preferred UT/BG background tasks on A510 (VDD_APC0)
++			 * instead of waking Gold/Prime (VDD_APC1) to steal them. Always keep BG on E; keep UT on E
++			 * while a GPU renderer is active or while E is not heavily backed up (<= 2x E cores). */
 +			if (sheng_edge_ep_bg_keep != 0 &&
 +			    idle_pset->pset_type == PSET_AMP_P &&
 +			    steal_from_pset->pset_type == PSET_AMP_E &&
 +			    silo_id != idle_pset->pset_id &&
 +			    highest_populated_bucket >= TH_BUCKET_SHARE_UT &&
 +			    pset_available_cpu_count(steal_from_pset) > 0 &&
-+			    sheng_sched_has_active_gpu_render()) {
++			    (sheng_sched_has_active_gpu_render() ||
++			     highest_populated_bucket >= TH_BUCKET_SHARE_BG ||
++			     os_atomic_load(&steal_from_pset->pset_runnable_depth[TH_BUCKET_SHARE_BG], relaxed) <=
++			         (uint32_t)pset_available_cpu_count(steal_from_pset) * 2u)) {
 +				continue;
 +			}
 +#endif
@@ -705,7 +709,7 @@ index b2aae03..38c42f2 100644
 +		return 2u;
 +	}
 +#endif
-+	if (thread->sched_pri >= BASEPRI_FOREGROUND) {
++	if (thread->sched_pri >= BASEPRI_DEFAULT) {
 +		return 1u;
 +	}
 +	return 0u;

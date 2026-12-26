@@ -70,7 +70,7 @@ char PE_builtin_boot_args[] =
     "thermal=1 thermal-ms=100 cpufreq-boost=1 gpu-pool=0 "
     "gpu-dcvs-boost-ms=100 gpu-dcvs-hid-boost=1 "
     "vsync-fixed=1 kernel_stack_pages=2 acm_fastsim=1 "
-    "wifi-aspm=1 native-ufs-ah8=15 armcpu-psci-idle=2 armcpu-edge=1 "
+    "wifi-aspm=1 native-ufs-ah8=15 armcpu-psci-idle=2 armcpu-edge=1 edge-pe-spill=1 "
     "exec-env=iconservicesagent:CI_ENABLE_MPS=0 ci-mps=0 "
     "gpu-owned-coherent=1 disable-watchdogd=1 offline-legacy-cpu-present=1 sheng-video=1 "
     "lite=0 no-lc=1 jetsam-min-mb=256 "
