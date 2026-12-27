@@ -110,8 +110,8 @@ static inline uint32_t sheng_cpufreq_mem_tier(
     uint32_t sum_busy_pm)
 {
     if (!display_on) return 0u;
-    if (heavy_framing || d2_busy_pm >= 550u || d1_busy_pm >= 550u || sum_busy_pm >= 3000u) return 2u;
-    if (boost || d2_busy_pm >= 250u || d1_busy_pm >= 300u || d0_busy_pm >= 500u || sum_busy_pm >= 1500u) return 1u;
+    if (heavy_framing || d2_busy_pm >= 400u || d1_busy_pm >= 400u || sum_busy_pm >= 2000u) return 2u;
+    if (boost || d2_busy_pm >= 200u || d1_busy_pm >= 250u || d0_busy_pm >= 450u || sum_busy_pm >= 1200u) return 1u;
     return 0u;
 }
 

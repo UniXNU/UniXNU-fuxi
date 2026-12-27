@@ -275,7 +275,7 @@ static inline ShengGpuDcvsConfig sheng_gpu_dcvs_effective_config_ex(
     if (panel_off) {
         cfg.floor = 1u;
         cfg.active_floor = 1u;
-        if (cfg.max_level > 3u) cfg.max_level = 3u;
+        if (!active_gpu_render && cfg.max_level > 3u) cfg.max_level = 3u;
         cfg.display_wake = false;
         cfg.allow_boost = false;
         cfg.idle_ns = 80000000ull;

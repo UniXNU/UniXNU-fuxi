@@ -1254,7 +1254,7 @@ void governorThread(void *, wait_result_t) {
             const uint32_t curKHz = levelKHz(l, cur[d]);
             const uint32_t stateKHz = (rd32(w.va, kRegDomainState) & 0xff) * kXoKHz;
             unsigned want = effMax;
-            if (busy[d] < 700) {
+            if (busy[d] < 600) {
                 const uint64_t need = (uint64_t)curKHz * busy[d] * 150 / 100000;
                 want = 0;
                 while (want < effMax && l.khz[want] < need) ++want;
@@ -1319,7 +1319,7 @@ void governorThread(void *, wait_result_t) {
                 boostAdmitted(d, thermNowNs, stateKHz, w.voted >= 0 ? w.votedKHz : 0,
                               &sheng_thermal_boost_snapshot ? &tsnap : nullptr, tsnapHave) &&
                 !d2MultiGoldRailBlock && !((gameKneeActive || antiLmhActive) && d > 0u);
-            const uint64_t boostBusyMin = (!gThermalLegacy && d == 2) ? 750ull : 900ull;
+            const uint64_t boostBusyMin = (!gThermalLegacy && d == 2) ? 650ull : 750ull;
             if (boostAllowed && busy[d] >= boostBusyMin)
                 want = l.count;
             // Monotonic active thermal ceiling applied AFTER boostAllowed (verified via fresh snapshot).
