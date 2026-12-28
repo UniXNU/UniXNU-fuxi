@@ -1,0 +1,17 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8958,6 +8958,14 @@
+ 		printf("[fuxi-ls] keeping persisted LaunchServices store (ls-keep=1)\n");
+ 		return;
+ 	}
++	static const char ready[] = "/private/var/ngpu/ls-store-ready-v2";
++	vnode_t ready_vp = NULLVP;
++	if (vnode_lookup(ready, 0, &ready_vp, vfs_context_current()) == 0) {
++		vnode_put(ready_vp);
++		native_ls_store_status = -3;
++		printf("[fuxi-ls] ready marker present; keeping LaunchServices store\n");
++		return;
++	}
+ 	char (*containers)[64] = kalloc_data(512 * 64, Z_WAITOK);
+ 	char (*files)[64] = kalloc_data(8 * 64, Z_WAITOK);
+ 	char *path = kalloc_data(256, Z_WAITOK);

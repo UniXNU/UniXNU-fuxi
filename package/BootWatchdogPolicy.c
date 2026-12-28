@@ -64,7 +64,7 @@ static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
 // corebrightnessd, ControlCenter, wifip2pd, sharingd, rapportd, backboardd, CommCenter*, AppStore,
 // Music, jetpackassetd, audiomxd, cameracaptured); setting vmm-hide= here would override that list.
 char PE_builtin_boot_args[] =
-    "owner-staged-apps=1 owner-dataprotect=1 uefi-watchdog=0 log=1 "
+    "staged-apps=1 owner-dataprotect=1 uefi-watchdog=0 log=1 "
     "sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040 "
     "timebase-user=1 cs-lazy=1 boot-payload-release=1 "
     "thermal=1 thermal-ms=100 cpufreq-boost=1 gpu-pool=0 "
