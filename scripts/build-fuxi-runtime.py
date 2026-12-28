@@ -326,6 +326,63 @@ def build_apple_auth_store(device, work, pagesize):
     }
 
 
+def build_stagedapps(device, work, pagesize):
+    stage = work / 'stagedapps'
+    bin_dir = stage / 'bin'
+    daemons_dir = stage / 'daemons'
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    daemons_dir.mkdir(parents=True, exist_ok=True)
+    src = device / 'package/unixnu-stagedapps.c'
+    if not src.is_file():
+        raise SystemExit(f'Missing {src}')
+    sdk = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
+    binary = bin_dir / 'unixnu-stagedapps'
+    run(
+        'xcrun', 'clang',
+        '-target', 'arm64e-apple-ios27.0',
+        '-isysroot', sdk,
+        '-O2', '-g0',
+        '-fblocks',
+        '-D__IOS_PROHIBITED=',
+        '-x', 'objective-c',
+        str(src),
+        '-lproc',
+        '-framework', 'Foundation',
+        '-framework', 'CoreServices',
+        '-o', str(binary),
+    )
+    binary.chmod(0o755)
+    ent = stage / 'entitlements.plist'
+    ent.write_bytes(plistlib.dumps({
+        'com.apple.private.security.no-container': True,
+        'com.apple.private.security.no-sandbox': True,
+        'platform-application': True,
+        'com.apple.private.MobileContainerManager.allowed': True,
+        'com.apple.private.MobileContainerManager.otherIdLookup': True,
+        'com.apple.private.security.container-manager': True,
+        'com.apple.private.security.storage-exempt.heritable': True,
+    }))
+    run('codesign', '--force', '--sign', '-', '--pagesize', str(pagesize),
+        '--digest-algorithm', 'sha256', '--identifier', 'org.unixnu.stagedapps',
+        '--entitlements', str(ent), str(binary))
+    cdhash = verified_cdhash(binary)
+    job = {
+        'Label': 'org.unixnu.stagedapps',
+        'ProgramArguments': ['/usr/libexec/unixnu-stagedapps'],
+        'RunAtLoad': True,
+        'UserName': 'root',
+        'ProcessType': 'Background',
+        'ThrottleInterval': 5,
+    }
+    (daemons_dir / 'org.unixnu.stagedapps.plist').write_bytes(plistlib.dumps(job))
+    return {
+        'bin_dir': bin_dir,
+        'daemons_dir': daemons_dir,
+        'cdhash': cdhash,
+        'sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
+    }
+
+
 def _der_wrap(tag: bytes, body: bytes) -> bytes:
     size = len(body)
     if size < 0x80:
@@ -562,6 +619,7 @@ def _runtime_fingerprint(request: dict, device: Path, tree: Path, pagesize: int,
         device / 'scripts/stage-cmcapture-v57.py',
         device / 'package/fuxi-logdump.m',
         device / 'package/fuxi-sh.m',
+        device / 'package/unixnu-stagedapps.c',
         device / 'drivers/AppleAuthStore',
         device / 'drivers/QcomSdx70Baseband/userspace',
         device / 'drivers/QcomSdx70Baseband/commcenter',
@@ -740,6 +798,21 @@ def _build_with_mount(request, out, work, summary, pagesize, device, seed, data_
             summary['apple_auth_store'] = {
                 'binaries': auth_res['binaries'],
                 'compat': auth_res['compat'],
+            }
+
+        # 3b. Staged system app install daemon (native SystemAppMigrator path).
+        if addon is not None:
+            staged = build_stagedapps(device, work, pagesize)
+            candidate = work / 'stagedapps-addon.bin'
+            script('addon-add-dir.py', addon, candidate,
+                   'bin', staged['bin_dir'],
+                   'daemons', staged['daemons_dir'])
+            addon = out / 'gpuaddon.bin'
+            candidate.replace(addon)
+            owner_daemon_dirs.append(staged['daemons_dir'])
+            summary['stagedapps'] = {
+                'cdhash': staged['cdhash'],
+                'sha256': staged['sha256'],
             }
 
         # 4. QcomCellularAgent (fuxi-cellular LaunchDaemon + Mav25 preboot manifest/apticket fallback).
