@@ -769,8 +769,9 @@ void adspThread(void *, wait_result_t) {
     thread_set_thread_name(current_thread(), "adsp");
     unsigned mode = 0;
     if (!PE_parse_boot_argn("adsp", &mode, sizeof mode)) mode = 2;   // fuxi Step 2: full ADSP + GLINK + battery by default; adsp=1 surveys only, adsp=0 disables
-    // Wait for UFS/touch/Wi-Fi bring-up to settle before reading modem_a and starting ADSP.
-    IOSleep(mode >= 2 ? 20000 : 10000);
+    // UFS and touch/Wi-Fi probes have already started; bring ADSP up promptly so the
+    // battery power source is published before launchd/SpringBoard starts.
+    IOSleep(mode >= 2 ? 1000 : 10000);
     IOLock *qlock = ensureQmpLock();
     bool qmpOk = false;
     if (qlock) {

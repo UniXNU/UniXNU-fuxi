@@ -44,6 +44,7 @@ extern "C" void sheng_bluetooth_probe(void); // BluetoothProbe.cpp, boot-arg blu
 extern "C" void sheng_adsp_probe(void);   // AdspProbe.cpp, boot-arg adsp=1 (survey) / adsp=2 (DSP + GLINK)
 extern "C" void fuxi_sensors_start(void); // fuxi_sensors.c, SM8550 ADSP/SSC QSH sensors + FastRPC file service
 extern "C" void sheng_battery_probe(void); // BatteryProbe.cpp, boot-arg battery=1 or adsp=2
+extern "C" { extern volatile int32_t native_battery_stats[16]; extern volatile int32_t native_adsp_stats[16]; }
 extern "C" void sheng_audio_probe(void);  // AudioProbe.cpp, pure-kernel NativeIOA2Audio + QcomCs35l41Audio
 extern "C" void fuxi_camera_probe(void);  // CameraProbe.cpp, pure-kernel FuxiCamera + FuxiVirtualUvc
 extern "C" void fuxi_usb_probe(void);     // UsbProbe.cpp, boot-arg usb=1 (native AppleUSBXDCI device stack)
@@ -248,6 +249,20 @@ void native_hid_input_probe(void) {
     fuxi_camera_probe();     // Pure-kernel FuxiCamera + FuxiVirtualUvc (cam=1), see CameraProbe.cpp
     fuxi_usb_probe();        // SM8550 DWC3 + AppleUSBXDCI native USB device stack (boot-arg usb=1), see UsbProbe.cpp
     fuxi_modem_probe();      // SDX70 baseband + GNSS LOC (boot-arg modem=1), see ModemProbe.cpp
+    // Let launchd/SpringBoard observe the real IOPMPowerSource (and its battery percentage) from the
+    // first frame: wait briefly for AppleSmartBattery to publish, bounded so a failed ADSP cannot hang boot.
+    int battery_wait = 0;
+    for (; battery_wait < 8000; ++battery_wait) {
+        const int32_t st = native_battery_stats[0];
+        if (st == 4 || st <= 0 || native_adsp_stats[0] < 0) {
+            break;
+        }
+        IOSleep(1);
+    }
+    if (battery_wait >= 8000) {
+        printf("[fuxi-hid] battery publish wait timed out st=%d adsp=%d\n",
+               (int)native_battery_stats[0], (int)native_adsp_stats[0]);
+    }
     native_hid_load_status = OSKextLoadKextWithIdentifier("com.apple.iokit.IOHIDFamily");
     if (!native_hid_load_status)
         native_hid_matching_load_status = OSKext::loadKextWithIdentifier("com.apple.iokit.IOHIDEventDriver",
