@@ -353,7 +353,9 @@ class AppleSmartBattery : public IOPMPowerSource {
 
     void pollBatteryXoTherm() {
         ensureAdc5();
-        publishSkin(adc5Dev.ready && fuxi_adc5_read_skin_mc(&adc5Dev, &adc5DelayUs, nullptr, &lastBoardTherms) == 0);
+        const int skinRc = adc5Dev.ready ? fuxi_adc5_read_skin_mc(&adc5Dev, &adc5DelayUs, nullptr, &lastBoardTherms) : -19;
+        adc5FaultTotal += lastBoardTherms.faults;
+        publishSkin(adc5Dev.ready && skinRc == 0);
         if (!adc5Dev.ready) {
             clearXoTherm();
             return;
