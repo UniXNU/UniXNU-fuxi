@@ -407,11 +407,24 @@ static inline int fuxi_adc5_read_skin_mc(
     void *delay_ctx,
     struct sheng_adc5_board_therms *out)
 {
-    int rc = sheng_adc5_read_therm_mc(dev, FUXI_ADC5_PA1_SID, FUXI_ADC5_PA1_CH, delay_us, delay_ctx, &out->pa1_mc);
-    if (!rc) rc = sheng_adc5_read_therm_mc(dev, FUXI_ADC5_MSM_SID, FUXI_ADC5_MSM_CH, delay_us, delay_ctx, &out->quiet_mc);
-    if (!rc) rc = sheng_adc5_read_therm_mc(dev, FUXI_ADC5_CHG0_SID, FUXI_ADC5_CHG0_CH, delay_us, delay_ctx, &out->charger0_mc);
-    if (!rc) rc = sheng_adc5_read_therm_mc(dev, FUXI_ADC5_WLAN_SID, FUXI_ADC5_WLAN_CH, delay_us, delay_ctx, &out->cpu_mc);
-    return rc;
+    if (!out) return -22;
+    out->valid_mask &= ~(FUXI_ADC5_BIT_PA1 | SHENG_ADC5_BIT_QUIET | SHENG_ADC5_BIT_CHG0 | SHENG_ADC5_BIT_CPU);
+    static const struct { uint8_t sid, ch; uint32_t bit; } kSkin[4] SHENG_ADC5_RO_CONST = {
+        { FUXI_ADC5_PA1_SID,  FUXI_ADC5_PA1_CH,  FUXI_ADC5_BIT_PA1    },
+        { FUXI_ADC5_MSM_SID,  FUXI_ADC5_MSM_CH,  SHENG_ADC5_BIT_QUIET },
+        { FUXI_ADC5_CHG0_SID, FUXI_ADC5_CHG0_CH, SHENG_ADC5_BIT_CHG0  },
+        { FUXI_ADC5_WLAN_SID, FUXI_ADC5_WLAN_CH, SHENG_ADC5_BIT_CPU   },
+    };
+    int32_t *dst[4] = { &out->pa1_mc, &out->quiet_mc, &out->charger0_mc, &out->cpu_mc };
+    for (unsigned i = 0; i < 4u; ++i) {
+        const int rc = sheng_adc5_read_therm_mc(dev, kSkin[i].sid, kSkin[i].ch, delay_us, delay_ctx, dst[i]);
+        if (rc != 0) {
+            out->faults++;
+            return rc;
+        }
+        out->valid_mask |= kSkin[i].bit;
+    }
+    return 0;
 }
 
 /* Sample all 10 Xiaomi 13 (fuxi) board thermistors in one pass. */

@@ -747,7 +747,8 @@ void governorThread(void *, wait_result_t) {
                 fuxi_ddr_hot_update(&ddrHotSt, tsnap.sample_count, tsnap.mem_mc, kLutEntries);
             }
         }
-        const int32_t skinMc = gSkinLimit && haveTsnap ? tsnap.skin_mc : kThermalNone;
+        const int32_t rawSkinMc = haveTsnap ? tsnap.skin_mc : kThermalNone;
+        const int32_t skinMc = gSkinLimit ? rawSkinMc : kThermalNone;
         uint32_t skinKHz[3] = {};
         const bool cameraOn = &fuxi_mm_rail_clients_mask && (fuxi_mm_rail_clients_mask() & 1u);   // FUXI_MM_CLIENT_CAMERA
         fuxi_skin_update(&skinSt, skinMc, cameraOn ? FUXI_SCENE_CAMERA : powerMode == SHENG_PM_HIGH_POWER ? FUXI_SCENE_PERFORMANCE :
@@ -826,7 +827,7 @@ void governorThread(void *, wait_result_t) {
         }
         snapshotL3();
         snapshotMemBcm();
-        gSnapshot.skinMc = skinMc;
+        gSnapshot.skinMc = rawSkinMc;
         for (unsigned d = 0; d < 3; ++d) gSnapshot.skinKHz[d] = skinKHz[d];
         gSnapshot.ddrHotSteps = ddrHotSt.steps;
         gSnapshot.heatPaused = kAllCpus & ~heatMask;

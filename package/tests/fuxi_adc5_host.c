@@ -41,6 +41,16 @@ int main(void) {
     assert(out.valid_mask == 0u && out.xo_mc == 0 && out.cpu_mc == 0);
     assert(fuxi_adc5_read_xo_mc(&dev, NULL, NULL, &mc) != 0);
 
-    printf("PASS: fuxi_adc5_host (10-channel mapping, 0x044 xo vs 0x146 cpu split, ratiometric 100k LUT)\n");
+    /* 4. fuxi_adc5_read_skin_mc() clears skin validity bits, preserves unrelated bits, records fault, fails closed */
+    assert(fuxi_adc5_read_skin_mc(&dev, NULL, NULL, NULL) == -22);
+    memset(&out, 0, sizeof(out));
+    out.valid_mask = FUXI_ADC5_BIT_XO | FUXI_ADC5_BIT_PA1 | SHENG_ADC5_BIT_QUIET |
+                     SHENG_ADC5_BIT_CHG0 | SHENG_ADC5_BIT_CPU;
+    out.faults = 0u;
+    assert(fuxi_adc5_read_skin_mc(&dev, NULL, NULL, &out) != 0);
+    assert(out.valid_mask == FUXI_ADC5_BIT_XO);
+    assert(out.faults == 1u);
+
+    printf("PASS: fuxi_adc5_host (10-channel mapping, 0x044 xo vs 0x146 cpu split, ratiometric 100k LUT, skin mask/faults)\n");
     return 0;
 }
