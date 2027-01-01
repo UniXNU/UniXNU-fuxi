@@ -315,6 +315,31 @@ def compile_cpp(src, dst, extra=()):
     run(cmd, cwd=r['directory'])
 
 
+def compile_c(src, dst, extra=()):
+    cmd, args, i = [], r['arguments'], 0
+    while i < len(args):
+        value = args[i]
+        if value == '-xc++':
+            cmd.append('-xc')
+        elif value == r['file']:
+            cmd.append(str(src))
+        elif value == '-o':
+            cmd += ['-o', str(dst)]
+            i += 1
+        elif value in ('-MF', '-MT', '-MJ', '-x'):
+            i += 1
+        elif value == '-Xclang' and args[i + 1].startswith('-W'):
+            i += 1
+        elif value.startswith(('-std=', '-stdlib=', '-W', '-fno-rtti', '-fno-exceptions', '-fapple-kext', '-mkernel', '-faligned-new')):
+            pass
+        else:
+            cmd.append(value)
+        i += 1
+    cmd += ['-std=c11', '-mkernel', '-Oz', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+            '-I', str(ROOT / '.cache/xnu-work/osfmk'), *extra]
+    run(cmd, cwd=r['directory'])
+
+
 pkg = DEVICE / 'package'
 plat = ROOT / 'kits/Sm8550Platform'
 source = pkg / 'LegacyDisplayProbe.cpp'
@@ -585,6 +610,17 @@ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
      '--globalize-symbol=__GLOBAL__sub_I_NetworkStackProbe.cpp',
      OUT / 'NetworkStackProbe.o', netstack_late])
 
+minimal_acm_reg_source = pkg / 'MinimalAppleACMRegistry.c'
+minimal_acm_source = pkg / 'MinimalAppleACM.cpp'
+minimal_acm_probe_source = pkg / 'MinimalAppleACMProbe.cpp'
+compile_c(minimal_acm_reg_source, OUT / 'MinimalAppleACMRegistry.o', extra=['-I', str(pkg)])
+compile_cpp(minimal_acm_source, OUT / 'MinimalAppleACM.o', extra=['-I', str(pkg)])
+minimal_acm_late = OUT / 'MinimalAppleACM.late.o'
+run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
+     '--globalize-symbol=__GLOBAL__sub_I_MinimalAppleACM.cpp',
+     OUT / 'MinimalAppleACM.o', minimal_acm_late])
+compile_cpp(minimal_acm_probe_source, OUT / 'MinimalAppleACMProbe.o', extra=['-I', str(pkg)])
+
 archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
@@ -592,7 +628,8 @@ run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'or
      OUT / 'ThermalProbe.o', thermal_level_late, OUT / 'CpuFreqProbe.o', OUT / 'FuxiIcc.o', OUT / 'GpuPowerProbe.o',
      gop_late, OUT / 'KeyStoreProbe.o', keyevents_late,
      aes_late, AES_OUT / 'aes-bindings.o', AES_OUT / 'aes-addresses.o', AES_OUT / 'SoftwareAesProbe.o',
-     netstack_late])
+     netstack_late,
+     OUT / 'MinimalAppleACMRegistry.o', minimal_acm_late, OUT / 'MinimalAppleACMProbe.o'])
 
 gop_dir = DEVICE / 'drivers/GopFramebuffer'
 if not (gop_dir / 'NativeLegacyDisplay.cpp').is_file():
@@ -620,6 +657,12 @@ sources = [
     pkg / 'BoardClock.h',
     aes_probe_source,
     netstack_source,
+    minimal_acm_reg_source,
+    minimal_acm_source,
+    minimal_acm_probe_source,
+    pkg / 'MinimalAppleACM.h',
+    pkg / 'MinimalAppleACMAbi.h',
+    pkg / 'MinimalAppleACMRegistry.h',
     thermal_probe_source,
     thermal_level_source,
     pkg / 'ThermalProbe.h',
