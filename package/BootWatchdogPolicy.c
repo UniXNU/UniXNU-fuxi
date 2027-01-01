@@ -83,6 +83,8 @@ char PE_builtin_boot_args[] =
     "com.apple.mediaanalysisd,com.apple.photoanalysisd"
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
     " gop-timed-present=1 platform-sleep=1 thermal-level=1 board-clock=7"
+#else
+    " platform-sleep=1 platform-sleep-votes=1"
 #endif
     ;
 
