@@ -90,6 +90,7 @@ extern "C" IOReturn NativeAdrenoGmuContextBringup(volatile uint8_t *smmu, size_t
 #include <IOKit/IOPlatformExpert.h>
 #include <libkern/c++/OSMetaClass.h>
 #include <libkern/c++/OSSymbol.h>
+#include <libkern/c++/OSBoolean.h>
 #include <mach/kmod.h>
 #include <kern/clock.h>
 #include <kern/thread_call.h>
@@ -2072,7 +2073,20 @@ void publishMetal() {
     // the original profiles name no class of this driver, and any Metal client (the wallpaper's poster extensions, widgets, icons) runs the plugin.
     accelerator->setProperty("NativeSandboxGrantProcess", "*");
     accelerator->setProperty("MetalPluginClassName", "NativeAdrenoMetalDevice");
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
     accelerator->setProperty("IOGLBundleName", "AppleMetalOpenGLRenderer");
+#else
+    // iOS 27 libGFXShared skips IOAcceleratorES if both IOGLESBundleName and IOGLESMetalBundleName are absent,
+    // leaving EAGLContext (OpenGL ES) uninitialized (black video in ijkplayer/Bilibili and GLES app init failures).
+    // Advertise the system AppleMetalGLRenderer bundle so GLES runs over our NativeAdrenoMetal device.
+    if (!accelerator->setProperty("IOGLESBundleName", "AppleMetalGLRenderer") ||
+        !accelerator->setProperty("IOGLESMetalBundleName", "AppleMetalGLRenderer") ||
+        !accelerator->setProperty("IOGLESDefaultUseMetal", kOSBooleanTrue)) {
+        accelerator->release();
+        gMetalStatus = kIOReturnNoMemory;
+        return;
+    }
+#endif
     gMetalStage = 4;
     native_gpu_metal_stage = 4;
     IOService *attachParent = native_adreno_published_service ? native_adreno_published_service() : nullptr;
