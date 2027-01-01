@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.unixnu.biometrickitd.mesa</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/libexec/biometrickitd</string>
+		<string>-module</string>
+		<string>1</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>com.apple.biometrickitd</key>
+		<true/>
+	</dict>
+	<key>UserName</key>
+	<string>root</string>
+	<key>GroupName</key>
+	<string>wheel</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>POSIXSpawnType</key>
+	<string>Interactive</string>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>KeepAlive</key>
+	<false/>
+</dict>
+</plist>

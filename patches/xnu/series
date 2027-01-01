@@ -30,3 +30,4 @@ fuxi-cmcapture-v57-overlay.patch
 fuxi-camera-caps-inject.patch
 fuxi-dcache-by-address.patch
 fuxi-perf-strip-dev-overhead.patch
+fuxi-fp-sandbox.patch

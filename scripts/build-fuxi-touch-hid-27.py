@@ -428,11 +428,14 @@ def main():
     compile_from_record(cxx_rec, pkg / 'ShengPowerPolicy.cpp', OUT / 'ShengPowerPolicy.o',
                         extra=['-I', pkg], is_cpp=True)
     compile_from_record(c_rec, pkg / 'ShengScm.c', OUT / 'ShengScm.o', extra=['-I', pkg], is_cpp=False)
+    compile_from_record(cxx_rec, pkg / 'FuxiQtee.cpp', OUT / 'FuxiQtee.o', extra=['-I', pkg], is_cpp=True)
+    compile_from_record(cxx_rec, pkg / 'FuxiOpticalFp.cpp', OUT / 'FuxiOpticalFp.o', extra=['-I', pkg], is_cpp=True)
     core_objects += [
         OUT / 'HidInputProbe.o', OUT / 'FuxiTouchProbe.o', OUT / 'FuxiButtonProbe.o',
         OUT / 'FuxiHapticsProbe.o', OUT / 'FuxiFlashProbe.o', OUT / 'QcomPmicFlashService.late.o',
         OUT / 'QcomPmicFlashSysctl.o', OUT / 'FuxiSleep.o', OUT / 'FuxiSleepStats.o',
         OUT / 'ShengPowerPolicy.o', OUT / 'ShengScm.o',
+        OUT / 'FuxiQtee.o', OUT / 'FuxiOpticalFp.o',
     ]
     for src in (fts_dir / 'FtsProtocol.c', fts_dir / 'FtsTouchCore.c', geni_spi_dir / 'GeniSpi.c', pkg / 'QcomRpmh.c'):
         dst = OUT / (src.stem + '.o')

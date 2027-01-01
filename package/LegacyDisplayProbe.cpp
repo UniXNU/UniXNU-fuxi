@@ -53,6 +53,7 @@ extern "C" void unixnu_fairplay_pager_init(void) __attribute__((weak_import));
 extern "C" void fuxi_cpufreq_display_power(bool on);
 extern "C" void fuxi_gpu_display_power(bool on);
 extern "C" void fuxi_wifi_display_power(bool on);
+extern "C" void fuxi_qtee_prealloc_boot_buffers(void) __attribute__((weak_import));
 extern "C" void native_touch_probe(void);
 extern "C" void native_hid_input_probe(void);
 extern "C" volatile uint32_t native_gpu_power_stage, native_gpu_metal_stage, native_gpu_probe_done;
@@ -575,10 +576,11 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
         PE_Video anchorVideo = {};
         if (!PE_current_console(&anchorVideo) && anchorVideo.v_depth == 32 &&
             anchorVideo.v_rowBytes <= 65536 &&
-            anchorVideo.v_width == width && anchorVideo.v_height == height &&
+            anchorVideo.v_width && anchorVideo.v_height &&
             anchorVideo.v_baseAddr == mapping->getPhysicalAddress() && !anchorVideo.v_rotate) {
             mapping->retain();
-            if (boot_progress_pulse_anchor(mapping->getVirtualAddress(), mapping->getLength(), width, height,
+            if (boot_progress_pulse_anchor(mapping->getVirtualAddress(), mapping->getLength(),
+                                           (uint32_t)anchorVideo.v_width, (uint32_t)anchorVideo.v_height,
                                            (unsigned)anchorVideo.v_rowBytes))
                 diagnosticAnchorMapping = mapping;
             else
@@ -595,7 +597,7 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
     PE_parse_boot_argn("offline-legacy-phase", &phase, sizeof(phase));
     PE_Video video = {};
     if (enabled < 1 || enabled > 3 || phase != 4 || unitScaleChosen || PE_current_console(&video) ||
-        video.v_width != width || video.v_height != height || video.v_rotate ||
+        !video.v_width || !video.v_height || !width || !height || video.v_rotate ||
         mapping->getPhysicalAddress() != video.v_baseAddr) return false;
     unitScaleChosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
     if (!unitScaleChosen || !publishOrMatchWord(unitScaleChosen, "display-scale", enabled, unitScaleAdded) ||
@@ -1295,6 +1297,8 @@ void native_legacy_display_late_probe(void) {
                         sheng_thermal_probe();
                         sheng_thermal_level_probe();
                         sheng_cpufreq_probe();
+                        // Reserve physically contiguous QTEE buffers (gffuxi TA + ION + GPFS) before GPU/Video/userspace fragment RAM.
+                        if (&fuxi_qtee_prealloc_boot_buffers) fuxi_qtee_prealloc_boot_buffers();
                         // Bring up Adreno 740 and publish AGXAccelerator BEFORE launchd/backboardd starts
                         // so CARenderServer discovers Metal on its very first IOServiceMatching("IOAcceleratorES").
                         sheng_gpu_power_probe();

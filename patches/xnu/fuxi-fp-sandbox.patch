@@ -1,0 +1,75 @@
+Allow Apple-signed platform biometrickitd to perform file-ioctl on /dev/fuxi-fp
+under stock iOS 27 Sandbox.kext (Xiaomi 13 optical fingerprint driver).
+
+diff --git a/security/mac_file.c b/security/mac_file.c
+index 7cd256f..f1a2b3c 100644
+--- a/security/mac_file.c
++++ b/security/mac_file.c
+@@ -51,6 +51,7 @@
+ #include <mach/vm_prot.h>
+ 
+ extern bool native_jetpack_cache_vnode_allowed(proc_t p, struct vnode *vp);
++extern bool native_fuxi_fp_ioctl_allowed(proc_t p, struct vnode *vp);
+ #endif
+ 
+ int
+@@ -86,6 +87,14 @@ mac_file_check_ioctl(struct ucred *cred, struct fileglob *fg, u_long cmd)
+ {
+ 	int error;
+ 
++#if !XNU_TARGET_OS_OSX
++	if (fg != NULL && fg->fg_ops != NULL && FILEGLOB_DTYPE(fg) == DTYPE_VNODE) {
++		struct vnode *vp = (struct vnode *)fg_get_data(fg);
++		if (native_fuxi_fp_ioctl_allowed(current_proc(), vp)) {
++			return 0;
++		}
++	}
++#endif
+ 	MAC_CHECK(file_check_ioctl, cred, fg, NULL, cmd);
+ 	return error;
+ }
+diff --git a/security/mac_vfs.c b/security/mac_vfs.c
+index 55a29b2..a9b8c7d 100644
+--- a/security/mac_vfs.c
++++ b/security/mac_vfs.c
+@@ -1664,12 +1664,40 @@ mac_vnode_check_getextattr(vfs_context_t ctx, struct vnode *vp,
+ 	return error;
+ }
+ 
++#if !XNU_TARGET_OS_OSX
++bool
++native_fuxi_fp_ioctl_allowed(proc_t p, struct vnode *vp)
++{
++	if (p == NULL || vp == NULL || !vnode_ischr(vp)) {
++		return false;
++	}
++	if (proc_pid(p) == 0 || !csproc_get_platform_binary(p)) {
++		return false;
++	}
++	const char *pname = proc_best_name(p);
++	if (pname == NULL || strcmp(pname, "biometrickitd") != 0) {
++		return false;
++	}
++	const char *vname = vnode_getname(vp);
++	bool match = (vname != NULL && strcmp(vname, "fuxi-fp") == 0);
++	if (vname != NULL) {
++		vnode_putname(vname);
++	}
++	return match;
++}
++#endif
++
+ int
+ mac_vnode_check_ioctl(vfs_context_t ctx, struct vnode *vp, u_long cmd)
+ {
+ 	kauth_cred_t cred;
+ 	int error;
+ 
++#if !XNU_TARGET_OS_OSX
++	if (native_fuxi_fp_ioctl_allowed(vfs_context_proc(ctx), vp)) {
++		return 0;
++	}
++#endif
+ #if SECURITY_MAC_CHECK_ENFORCE
+ 	/* 21167099 - only check if we allow write */
+ 	if (!mac_vnode_enforce) {
