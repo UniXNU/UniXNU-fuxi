@@ -39,7 +39,6 @@ static const struct {uint8_t opcode, property, slow;} kFields[BmFields] = {
     [BmHealth] = {SHENG_BATTMGR_OP_BATTERY_GET, 1, 1},
     [BmSoh] = {SHENG_BATTMGR_OP_BATTERY_GET, 5, 1},
     [BmThermalLevelMax] = {SHENG_BATTMGR_OP_BATTERY_GET, SHENG_BATTMGR_PROP_THERMAL_FCC_LIMIT, 1},
-    [BmThermalTemp] = {SHENG_BATTMGR_OP_BOARD_GET, SHENG_BATTMGR_THERMAL_TEMP, 0},
 };
 #define NO_CYCLE 0xff
 
@@ -152,12 +151,33 @@ void sheng_battmgr_set_wls_thermal_level(ShengBattmgr *b, int level)
     b->wls_thermal_tries = 0;
 }
 
+void sheng_battmgr_set_fcc_ua(ShengBattmgr *b, uint32_t fcc_ua)
+{
+    if (!b) return;
+    if (fcc_ua == 0u) {
+        b->fcc_wanted = 0u;
+        b->fcc_tries = 0;
+        return;
+    }
+    uint32_t ceil_ua = SHENG_BATTMGR_FCC_DEFAULT_UA;
+    if (((b->valid >> BmThermalLevelMax) & 1u) != 0 &&
+        b->value[BmThermalLevelMax] >= 1000000 &&
+        (uint32_t)b->value[BmThermalLevelMax] < ceil_ua) {
+        ceil_ua = (uint32_t)b->value[BmThermalLevelMax];
+    }
+    if (fcc_ua < SHENG_BATTMGR_FCC_MIN_UA) fcc_ua = SHENG_BATTMGR_FCC_MIN_UA;
+    if (fcc_ua > ceil_ua) fcc_ua = ceil_ua;
+    if (b->fcc_wanted == fcc_ua) return;
+    b->fcc_wanted = fcc_ua;
+    b->fcc_tries = 0;
+}
+
 int sheng_battmgr_busy(const ShengBattmgr *b)
 {
     if (!b) return 0;
     return b->in_flight || b->limit_in_flight ||
            b->suspend_in_flight >= 0 || b->thermal_in_flight >= 0 ||
-           b->wls_thermal_in_flight >= 0;
+           b->wls_thermal_in_flight >= 0 || b->fcc_in_flight != 0u;
 }
 
 uint32_t sheng_battmgr_enable_request(uint8_t out[SHENG_BATTMGR_ENABLE_BYTES])
@@ -187,6 +207,7 @@ void sheng_battmgr_refresh(ShengBattmgr *b, int slow)
     if (b->cursor != NO_CYCLE) {b->refresh_wanted = 1 + (slow != 0); return;}
     b->thermal_tries = 0;
     b->wls_thermal_tries = 0;
+    b->fcc_tries = 0;
     b->slow_due = slow || !(b->valid & (UINT64_C(1) << BmFull));
     b->cursor = 0;
     b->in_flight = 0;
@@ -228,6 +249,16 @@ uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_B
         b->wls_thermal_in_flight = b->wls_thermal_wanted;
         b->wls_thermal_acked = -1;
         b->wls_thermal_tries++;
+        return SHENG_BATTMGR_REQUEST_BYTES;
+    }
+    if (b->fcc_wanted != 0u && b->fcc_wanted != b->fcc_acked && b->fcc_tries < 3) {
+        header(out, SHENG_BATTMGR_OP_BATTERY_SET);
+        put32(out + 12, 0);
+        put32(out + 16, SHENG_BATTMGR_PROP_CHARGE_CURRENT);
+        put32(out + 20, b->fcc_wanted);
+        b->fcc_in_flight = b->fcc_wanted;
+        b->fcc_acked = 0u;
+        b->fcc_tries++;
         return SHENG_BATTMGR_REQUEST_BYTES;
     }
     if (b->limit_due) {
@@ -424,6 +455,7 @@ void sheng_battmgr_timeout(ShengBattmgr *b)
     }
     if (b->thermal_in_flight >= 0) {b->thermal_in_flight = -1; b->thermal_result = -60; b->timeouts++; return;}
     if (b->wls_thermal_in_flight >= 0) {b->wls_thermal_in_flight = -1; b->wls_thermal_result = -60; b->timeouts++; return;}
+    if (b->fcc_in_flight != 0u) {b->fcc_in_flight = 0u; b->fcc_result = -60; b->timeouts++; return;}
     if (b->limit_in_flight) {b->limit_in_flight = 0; b->limit_result = -60; b->timeouts++; return;}
     if (b->cursor == NO_CYCLE || !b->in_flight) return;
     b->timeouts++;
@@ -516,6 +548,18 @@ int sheng_battmgr_receive(ShengBattmgr *b, const uint8_t *data, uint32_t length)
                 b->errors++;
             }
             b->thermal_in_flight = -1;
+            return BmAnswer;
+        }
+        if (prop == SHENG_BATTMGR_PROP_CHARGE_CURRENT) {
+            if (b->fcc_in_flight == 0u) {b->ignored++; return BmIgnored;}
+            b->fcc_result = (int32_t)le32(data + 20);
+            if (!b->fcc_result) {
+                b->fcc_acked = b->fcc_in_flight;
+                b->fcc_sets++;
+            } else {
+                b->errors++;
+            }
+            b->fcc_in_flight = 0u;
             return BmAnswer;
         }
         b->ignored++;
