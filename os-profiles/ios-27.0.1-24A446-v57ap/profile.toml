@@ -40,6 +40,9 @@ regression_policy = "scripts/policies/ios-27.0.1-24A446-v57ap/prelink-regression
 "model" = "iPhone18,3"
 "target-type" = "V57"
 "target-sub-type" = "V57AP"
+# iBoot writes the SoC here (32 zero bytes in Apple's DeviceTree.v57ap.im4p). MobileGestalt HardwarePlatform is this value; VideoToolbox
+# registers the encoders of AppleAVE2 by it.
+"platform-name" = "t8150"
 
 [adt.root.strings]
 "compatible" = ["V57AP", "iPhone18,3", "AppleARM"]
