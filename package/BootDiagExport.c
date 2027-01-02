@@ -759,7 +759,7 @@ static int unixnu_gpu_governor SYSCTL_HANDLER_ARGS {
 #pragma unused(arg1, arg2)
     return &sheng_gpu_governor ? unixnu_sleep_int(oidp, req, unixnu_gpu_governor_control) : ENOTSUP;
 }
-static const char d_gpu_governor[] BDE_DC = "GPU frequency governor: 1 the secure world's (msm-adreno-tz), 0 the Linux msm driver's";
+static const char d_gpu_governor[] BDE_DC = "GPU frequency governor: 0 the Linux msm driver's, 1 the secure world's (msm-adreno-tz)";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_gpu_governor, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_gpu_governor, "I", d_gpu_governor);
 static int unixnu_gpu_tz SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)

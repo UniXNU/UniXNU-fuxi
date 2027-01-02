@@ -2774,11 +2774,10 @@ void gpuStart() {
 }
 // GPU frequency governor (`gpu-dcvs=1`, after the Metal service is published): the GMU's XO power counter 0 counts 19.2 MHz
 // ticks while the GPU is busy (a6xx_gpu.c hw_init: GPU_GMU_AO_GPU_CX_BUSY_MASK 0xff000000, countable 5 on counter 0, enable). It is read
-// every 10 ms while there is work, and the secure world's governor is asked for the level (msm-adreno-tz, GpuDcvsPolicy.h). With
-// kern.unixnu_gpu_governor=0, or without that service, the governor of the Linux msm driver picks it every 50 ms, and a frame about to
-// miss its refresh, and work after 50 ms without any, double the frequency for one interval (msm_devfreq_boost). `gpu-dcvs-min` is the
-// lowest level (default 1, 220 MHz). Each change is the same HFI GX_BW_PERF_VOTE as the boot vote, with that level's bandwidth. OPP MHz in sheng-gmu's table
-// order.
+// every 16 ms; every 50 ms the governor of the Linux msm driver picks a level (GpuDcvsPolicy.h). A frame about to miss its refresh, and
+// work after 50 ms without any, double the frequency for one interval (msm_devfreq_boost). kern.unixnu_gpu_governor=1 asks the secure
+// world's governor instead, every 10 ms while there is work (msm-adreno-tz). `gpu-dcvs-min` is the lowest level (default 1, 220 MHz).
+// Each change is the same HFI GX_BW_PERF_VOTE as the boot vote, with that level's bandwidth. OPP MHz in sheng-gmu's table order.
 constexpr uint32_t kGpuMHz[9] = {0, 220, 295, 348, 401, 475, 550, 615, 680};
 constexpr unsigned kGpuTop = 8;
 extern "C" {
@@ -2825,7 +2824,7 @@ thread_call_t gDeadlineCall = nullptr;
 uint64_t gRefreshAbs = 0, gDeadlineLeadAbs = 0, gDeadlineFrame = 0;
 extern "C" {
 uint32_t sheng_gpu_held_level;               // kern.unixnu_gpu_level: 0 the governor decides
-uint32_t sheng_gpu_governor = 1;             // kern.unixnu_gpu_governor: 1 msm-adreno-tz, 0 the Linux msm driver's
+uint32_t sheng_gpu_governor;                 // kern.unixnu_gpu_governor: 0 the Linux msm driver's, 1 msm-adreno-tz
 uint64_t sheng_gpu_clock_sum[4];             // since the last read: us, us x MHz, busy us, busy us x MHz
 uint32_t sheng_gpu_deadline_boosts;          // boosts because a frame was late, since boot
 uint64_t sheng_dpu_vblank_last_abs(void) __attribute__((weak_import));
@@ -3031,7 +3030,6 @@ void gpuDcvsThread(void *, wait_result_t) {
     ShengGpuCooling cooling = {};
     ShengGpuDevfreq devfreq = {};
     ShengGpuTz tz = {};
-    gpuTzInit();
     uint32_t seen = 0, seenBusy = 0, seenFaint = 0, seenRing = 0, longestUs = 0, longestMHz = 0;
     auto gpuSubmits = []() -> uint32_t {
         if (&native_adreno_submit_count) return native_adreno_submit_count();
@@ -3130,7 +3128,9 @@ void gpuDcvsThread(void *, wait_result_t) {
         const bool activeGpuRender = (&sheng_sched_has_active_gpu_render != nullptr) &&
             sheng_sched_has_active_gpu_render();
         cfg = sheng_gpu_dcvs_effective_config(&baseCfg, powerMode, panelOff, xoTier);
-        const bool stock = native_gpu_tz[0] == 1u && __atomic_load_n(&sheng_gpu_governor, __ATOMIC_ACQUIRE) == 1u;
+        const bool wantStock = __atomic_load_n(&sheng_gpu_governor, __ATOMIC_ACQUIRE) == 1u;
+        if (wantStock && native_gpu_tz[0] == 0u) gpuTzInit();
+        const bool stock = wantStock && native_gpu_tz[0] == 1u;
         if (stock) cfg.allow_boost = false;
         if (active) {
             // msm_devfreq_active: idle for longer than a polling interval, the load says nothing yet.
