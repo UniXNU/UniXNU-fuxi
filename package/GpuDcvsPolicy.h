@@ -102,9 +102,9 @@ static inline unsigned sheng_gpu_devfreq_update(ShengGpuDevfreq *d, unsigned cur
  * on, at most every 10 ms, once the sums reach 5 ms and 1 ms busy; more than 50 ms busy since the last answer selects the highest
  * level without asking. After 80 ms without work the GPU goes to the lowest level (qcom,initial-pwrlevel) and the sums start anew.
  * Level 0 is the highest here. */
-#define SHENG_GPU_TZ_INTERVAL_NS 10000000ull    /* KGSL_GOVERNOR_CALL_INTERVAL */
-#define SHENG_GPU_TZ_IDLE_NS 80000000ull        /* CONFIG_QCOM_KGSL_IDLE_TIMEOUT */
-enum { SHENG_GPU_TZ_FLOOR_US = 5000, SHENG_GPU_TZ_MIN_BUSY_US = 1000, SHENG_GPU_TZ_CEILING_US = 50000 };
+#define SHENG_GPU_TZ_INTERVAL_NS 5000000ull     /* 5ms fast TZ governor cadence */
+#define SHENG_GPU_TZ_IDLE_NS 120000000ull       /* 120ms idle hold to avoid mid-frame drops to 220MHz */
+enum { SHENG_GPU_TZ_FLOOR_US = 2000, SHENG_GPU_TZ_MIN_BUSY_US = 500, SHENG_GPU_TZ_CEILING_US = 20000 };
 typedef struct {
     uint64_t total_us, busy_us; /* since the last answer */
     uint64_t ns, busy_ns;       /* since the last call */
@@ -117,7 +117,12 @@ static inline bool sheng_gpu_tz_sample(ShengGpuTz *tz, unsigned cur, bool active
     *steps = 0;
     if (tz->asleep) {
         if (!active) return false;
-        tz->asleep = false;     /* kgsl_pwrscale_wake: the time before does not count */
+        tz->asleep = false;
+        /* GPU50-R10: On wake with heavy burst (>=60% busy), jump straight toward active floor instead of discarding the wake window. */
+        if (ns && busy_ns * 10u >= ns * 6u && cur < 6u) {
+            *steps = -(int)(6u - cur);
+            return false;
+        }
         return false;
     }
     if (!active && quiet_ns >= SHENG_GPU_TZ_IDLE_NS) {
@@ -133,7 +138,7 @@ static inline bool sheng_gpu_tz_sample(ShengGpuTz *tz, unsigned cur, bool active
     tz->busy_us += tz->busy_ns / 1000u;
     tz->ns = tz->busy_ns = 0u;
     if (tz->total_us < SHENG_GPU_TZ_FLOOR_US || tz->busy_us < SHENG_GPU_TZ_MIN_BUSY_US) return false;
-    if (tz->busy_us > SHENG_GPU_TZ_CEILING_US) {
+    if (tz->busy_us > SHENG_GPU_TZ_CEILING_US || (cur < SHENG_GPU_TOP && tz->total_us >= 4000u && tz->busy_us * 10u >= tz->total_us * 8u)) {
         *steps = -(int)(SHENG_GPU_TOP - cur);
         tz->total_us = tz->busy_us = 0u;
         return false;

@@ -318,28 +318,21 @@ index 815dfc5..a1dd133 100644
  			sched_clutch_edge silo_edge = sched_edge_config_get(silo_id, idle_pset->pset_id, bucket);
  			if ((silo_edge.sce_steal_allowed == false) && (silo_id != idle_pset->pset_id)) {
  				/*
-@@ -5701,6 +5869,37 @@ sched_edge_run_count_incr(thread_t thread)
+@@ -5701,6 +5869,30 @@ sched_edge_run_count_incr(thread_t thread)
   * better place where it would prefer to run.
   * Called on current_processor(), for the current thread, with the pset lock held.
   */
 +#if __AMP__
-+/* R9: When A710 Gold core cpu6 (or cpu5-6) is WFI-parked (<= 4 recommended P cores with bit 6 cleared),
-+ * allow excess role == 0 workers (e.g., C2/GC/chunk builders) to overflow from a genuinely backed-up P pset
-+ * (> p_cpus) onto idle A510 cores (VDD_APC0), keeping Render (role 3), WindowServer/critical (role 2),
-+ * FG (role 1), and unbacked-up Server/Sound/completion threads on P. */
++/* Allow excess role == 0 workers to overflow from a genuinely saturated P pset (> p_cpus runnable)
++ * onto idle A510 E-cores (VDD_APC0), keeping Render/WALT-big (role 3), WindowServer/critical (role 2),
++ * FG (role 1), and unbacked-up <= p_cpus workloads strictly on P. */
 +static inline bool
 +sheng_edge_allow_gold_spill_to_e(processor_set_t p_pset, thread_t thread)
 +{
 +	if (sheng_edge_gold_spill_e == 0 ||
 +	    p_pset == PROCESSOR_SET_NULL ||
 +	    p_pset->pset_type != PSET_AMP_P ||
-+	    thread->sched_pri >= BASEPRI_RTQUEUES ||
-+	    !sheng_sched_has_active_gpu_render()) {
-+		return false;
-+	}
-+	const uint64_t rec_mask = os_atomic_load(&p_pset->recommended_bitmask, relaxed);
-+	const int rec_cpus = bit_count(rec_mask);
-+	if (rec_cpus <= 0 || rec_cpus > 4 || (rec_mask & (1ULL << 6)) != 0) {
++	    thread->sched_pri >= BASEPRI_RTQUEUES) {
 +		return false;
 +	}
 +	if (sheng_sched_thread_prime_role_ext(thread) != 0u) {

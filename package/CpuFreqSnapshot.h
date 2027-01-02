@@ -42,7 +42,7 @@ static inline sheng_cpufreq_policy sheng_cpufreq_compute_policy(uint32_t power_m
     p.max_khz[1] = low_power ? SHENG_CPUFREQ_LPM_D1_MAX_KHZ : 0u;
     p.max_khz[2] = low_power ? SHENG_CPUFREQ_LPM_D2_MAX_KHZ : 0u;
     p.sched_low_power = low_power ? 1u : 0u;
-    p.poll_active_ms = panel_off ? 64u : 8u;
+    p.poll_active_ms = panel_off ? 64u : 4u;
     p.poll_idle_ms = panel_off ? 200u : 16u;
     return p;
 }

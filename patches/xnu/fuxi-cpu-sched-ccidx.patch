@@ -1,7 +1,7 @@
 diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
 --- a/osfmk/kern/sched_prim.c
 +++ b/osfmk/kern/sched_prim.c
-@@ -455,27 +455,37 @@ sheng_try_takeover_prime(
+@@ -455,27 +455,42 @@ sheng_try_takeover_prime(
  }
  #endif
  
@@ -23,11 +23,17 @@ diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
  			if ((map & prime_bit) != 0) {
  				return sheng_edge_prime_cpu;
  			}
++			/* Prime X3 is busy: prefer higher-IPC Cortex-A715 (cpu3-4) over A710 (cpu5-6). */
++			const uint64_t a715_map = map & ((1ULL << 3) | (1ULL << 4));
++			if (a715_map != 0) {
++				map = a715_map;
++			}
  		} else if ((map & ~prime_bit) != 0) {
  			/* Keep idle Prime X3 clear for active GPU render (or FG/critical when idle) when Gold is idle;
  			 * steer WindowServer (role == 2) onto A715 (cpu3-4) ahead of A710 (cpu5). */
  			map &= ~prime_bit;
- 			if (role == 2u) {
+-			if (role == 2u) {
++			if ((role >= 1u || thread->base_pri >= BASEPRI_DEFAULT) && !low_power) {
  				const uint64_t a715_map = map & ((1ULL << 3) | (1ULL << 4));
  				if (a715_map != 0) {
  					map = a715_map;

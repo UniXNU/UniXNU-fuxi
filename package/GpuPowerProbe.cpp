@@ -3213,7 +3213,7 @@ void gpuDcvsThread(void *, wait_result_t) {
             absolutetime_to_nanoseconds(t - floorIdleSince, &floorQuietNs);
             sleepMs = sheng_gpu_dcvs_poll_ms(panelOff, floorQuietNs >= 500000000ull, tracePerf);
         }
-        if (stock && !panelOff && !tz.asleep) sleepMs = SHENG_GPU_TZ_INTERVAL_NS / 1000000ull;
+        if (stock && (!panelOff || active) && !tz.asleep) sleepMs = SHENG_GPU_TZ_INTERVAL_NS / 1000000ull;
         if (winNs >= 10000000000ull) {
             native_gpu_dcvs[4] = (uint32_t)(winBusy * 100 / winNs);
             for (unsigned l = 1; l <= kGpuTop; ++l) {native_gpu_dcvs[4 + l] = (uint32_t)(atLevel[l] * 100 / winNs); atLevel[l] = 0;}
