@@ -77,8 +77,6 @@ int sheng_wifi_wow_armed(void) __attribute__((weak_import));
 void sheng_bt_sleep_resume(void) __attribute__((weak_import));
 void sheng_bt_sleep_rx_mask(int masked) __attribute__((weak_import));        // BluetoothProbe.cpp
 void sheng_audio_sleep_resume(void) __attribute__((weak_import));            // AudioProbe.cpp
-void fuxi_haptics_sleep_quiesce(void) __attribute__((weak_import));          // FuxiHapticsProbe.cpp
-void fuxi_haptics_sleep_resume(void) __attribute__((weak_import));
 int fuxi_ipcc_sleep_enter(void) __attribute__((weak_import));                // AdspProbe.cpp
 int fuxi_ipcc_sleep_should_wake(void) __attribute__((weak_import));
 void fuxi_ipcc_sleep_leave(void) __attribute__((weak_import));
@@ -318,7 +316,7 @@ const char *wakeReasonName(int source) {
 bool panelOn() {return &native_legacy_panel_off && __atomic_load_n(&native_legacy_panel_off, __ATOMIC_ACQUIRE) == 0u;}
 
 // Users of a resource before what they use, as the device order and links of Linux's dpm_suspend do: the panel, the camera and its
-// flash, the haptics and audio, the radios (Wi-Fi before Bluetooth, which shares its supplies), and the GPU, CPU and memory votes last. Idle sleep
+// flash, audio, the radios (Wi-Fi before Bluetooth, which shares its supplies), and the GPU, CPU and memory votes last. Idle sleep
 // finds the panel dark already; a sleep on demand waits for the fade (185 ms) and DCS 0x28 (20 ms) before the memory votes drop.
 void quiesceDrivers() {
     const bool lit = panelOn();
@@ -326,7 +324,6 @@ void quiesceDrivers() {
     if (lit) IOSleep(300);
     if (&qcom_camera_idle) qcom_camera_idle();
     if (&qcom_pmic_flash_sleep_quiesce) qcom_pmic_flash_sleep_quiesce();
-    if (&fuxi_haptics_sleep_quiesce) fuxi_haptics_sleep_quiesce();
     if (&sheng_audio_sleep_quiesce) sheng_audio_sleep_quiesce();
     if (&sheng_wifi_awdl_sleep_quiesce) sheng_wifi_awdl_sleep_quiesce();
     if (&sheng_wifi_sleep_radio) sheng_wifi_sleep_radio(1);
@@ -354,7 +351,6 @@ void resumeDrivers() {
     if (&sheng_wifi_sleep_radio) sheng_wifi_sleep_radio(0);
     if (&sheng_wifi_wake) sheng_wifi_wake();   // frames and link events of the sleep wait in the rings
     if (&sheng_audio_sleep_resume) sheng_audio_sleep_resume();
-    if (&fuxi_haptics_sleep_resume) fuxi_haptics_sleep_resume();
     // The panel follows the framebuffer's power state (LegacyDisplayProbe.cpp native_legacy_pm_observed): a wake by an alarm, or by
     // a key SpringBoard has not answered yet, leaves it dark, and the framebuffer turns it on when iOS does.
     if (panelOn() && &qcom_dsi_backlight_display_power) qcom_dsi_backlight_display_power(true);

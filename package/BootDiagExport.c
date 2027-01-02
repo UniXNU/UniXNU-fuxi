@@ -799,37 +799,6 @@ SYSCTL_PROC(_kern, OID_AUTO, unixnu_modem_services, CTLTYPE_STRING | CTLFLAG_RD 
 static const char d_gpu_level[] BDE_DC = "GPU level held for a measurement (0 governor, 1 to 8 for 220 to 680 MHz)";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_gpu_level, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_gpu_level, "I", d_gpu_level);
 
-extern int fuxi_haptics_text(char *out, size_t capacity) __attribute__((weak_import));
-extern int fuxi_haptics_play(uint32_t id, uint32_t magnitude) __attribute__((weak_import));
-extern int fuxi_haptics_vibrate(uint32_t magnitude, uint32_t duration_ms) __attribute__((weak_import));
-static int unixnu_haptics SYSCTL_HANDLER_ARGS {
-#pragma unused(oidp, arg1, arg2)
-    char out[768];
-    if (!&fuxi_haptics_text) return ENOTSUP;
-    (void)fuxi_haptics_text(out, sizeof out);
-    return SYSCTL_OUT(req, out, strlen(out) + 1);
-}
-static const char d_haptics[] BDE_DC = "Haptics module, resonance period, waveform sessions with FIFO fill levels, SPMI time";
-SYSCTL_PROC(_kern, OID_AUTO, unixnu_haptics, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_haptics, "A", d_haptics);
-static int unixnu_haptics_play_control(int set, int value) {
-    if (!set) return 0;
-    const int rc = value >= 10 && value <= 2000 ? fuxi_haptics_vibrate(0x7fff, (uint32_t)value) : fuxi_haptics_play((uint32_t)value, 0x7fff);
-    return !rc ? 0 : rc == -ENODEV ? -1 : -2;
-}
-static int unixnu_haptics_play SYSCTL_HANDLER_ARGS {
-#pragma unused(arg1, arg2)
-    return &fuxi_haptics_play && &fuxi_haptics_vibrate ? unixnu_sleep_int(oidp, req, unixnu_haptics_play_control) : ENOTSUP;
-}
-static const char d_haptics_play[] BDE_DC = "Plays at full strength: 0..5 effect_0..5, 32768..32776 primitive_0..8, 10..2000 the constant vibration for so many ms";
-SYSCTL_PROC(_kern, OID_AUTO, unixnu_haptics_play, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_haptics_play, "I", d_haptics_play);
-extern int fuxi_haptics_gain_control(int set, int value) __attribute__((weak_import));
-static int unixnu_haptics_gain SYSCTL_HANDLER_ARGS {
-#pragma unused(arg1, arg2)
-    return &fuxi_haptics_gain_control ? unixnu_sleep_int(oidp, req, fuxi_haptics_gain_control) : ENOTSUP;
-}
-static const char d_haptics_gain[] BDE_DC = "Strength of iOS's haptic waveforms, 0..32767 for 0..7200 mV, from the next waveform on";
-SYSCTL_PROC(_kern, OID_AUTO, unixnu_haptics_gain, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_haptics_gain, "I", d_haptics_gain);
-
 /* TMP_CAMDBG: temporary live camera MMIO/bisect debug sysctl (removed after bring-up) */
 static int unixnu_fuxi_cam_dbg SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
