@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Xiaomi 13 (fuxi, SM8550) PMIC SDAM bootloader-reason mark, Gunyah hypervisor watchdog,
-// and PSCI SYSTEM_RESET control (verified against MiCode qcom-reboot-reason.c and live fuxi DT:
+// and PSCI SYSTEM_RESET and SYSTEM_OFF control (verified against MiCode qcom-reboot-reason.c and live fuxi DT:
 // spmi@c42d000 core=0xc400000 cnfg=0xc42d000 obsrvr=0xc440000 chnls=0xc500000 ee=0,
 // pmk8550@0/sdam@7100/restart@48 bits=<1 7> bootloader=0x02, hypervisor/qcom,gh-watchdog).
+#include <kern/startup.h>
 #include <kern/thread.h>
 #include <machine/machine_routines.h>
 #include <string.h>
@@ -23,6 +24,7 @@ enum {
 
 enum {
     PsciVersion = 0x84000000u,
+    PsciSystemOff = 0x84000008u,
     PsciFeatures = 0x8400000au,
     PsciSystemReset = 0x84000009u,
     PsciSystemReset2_32 = 0x84000012u,
@@ -307,3 +309,19 @@ void boot_reset_panic_restart(void) {
     psci(PsciSystemReset2_64, 0);
     psci(PsciSystemReset, 0);
 }
+
+// The last step of a shutdown or restart, called by IOPlatformExpert::haltRestart once the volumes are unmounted
+// (psci.c psci_sys_poweroff and psci_sys_reset). A timed test boot (autoreset) restarts on shutdown too, so that the phone stays reachable.
+static int boot_reset_halt_restart(unsigned int type) {
+    uint32_t autoreset = 0;
+    PE_parse_boot_argn("autoreset", &autoreset, sizeof autoreset);
+    if (type == kPEHaltCPU && !autoreset) psci(PsciSystemOff, 0);
+    if (type == kPEHaltCPU || type == kPERestartCPU) psci(PsciSystemReset, 0);
+    if (type == kPEPanicRestartCPU) boot_reset_panic_restart();
+    return -1;
+}
+
+static void boot_reset_halt_restart_start(void) {
+    PE_halt_restart = boot_reset_halt_restart;
+}
+STARTUP(EARLY_BOOT, STARTUP_RANK_FIRST, boot_reset_halt_restart_start);
