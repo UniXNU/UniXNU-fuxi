@@ -333,7 +333,7 @@ void cached_scan_done(thread_call_param_t, thread_call_param_t) {
     if (staleShown++ < 32) log(6, "wifi-net: stale cached scan timer ignored (dropped=%u)", dropped);
   }
 }
-void on_scan_done() {
+void on_scan_done(int) {
   const uint64_t now = continuous_ms();
   WifiActions act{};
   state_lock();

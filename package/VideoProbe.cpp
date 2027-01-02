@@ -555,6 +555,9 @@ int mapPrepared(IOMemoryDescriptor *memory, uint64_t first, uint64_t end, uint32
 }
 }  // namespace
 
+// The video SMMU walks and reads memory without snooping the CPU caches, and the firmware is not given slices of the system cache.
+bool QcomIrisDeviceCoherent(void) {return false;}
+extern "C" bool QcomIrisDeviceLlccEnabled(void) {return false;}
 bool QcomIrisDeviceReady(void) {return __atomic_load_n(&v.ready, __ATOMIC_ACQUIRE);}
 IOLock *QcomIrisDeviceLock(void) {return v.lock;}
 struct qcom_iris_core *QcomIrisDeviceCore(void) {return QcomIrisDeviceReady() ? &v.core : nullptr;}

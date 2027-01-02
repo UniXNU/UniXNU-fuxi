@@ -486,7 +486,12 @@ extern "C" void sm8550_apps_smmu_unlock(void) {{IOLockUnlock(fuxi_apps_smmu_lock
 extern "C" void sheng_display_standby_notify(bool off) {{
     if (&qcom_dsi_backlight_display_power) qcom_dsi_backlight_display_power(!off);
 }}
-extern "C" void sheng_display_standby_wait_awake(void) {{}}
+// Asleep the display keeps its registers and not its clock (FuxiMmRails.cpp fuxi_mm_display_sleep): nothing flips until the wake.
+extern "C" volatile uint32_t sheng_system_sleeping __attribute__((weak_import));
+extern "C" bool sheng_display_standby_mmio_ready(void) {{
+    return !&sheng_system_sleeping || !__atomic_load_n(&sheng_system_sleeping, __ATOMIC_ACQUIRE);
+}}
+extern "C" bool sheng_display_standby_wait_awake(void) {{return sheng_display_standby_mmio_ready();}}
 extern "C" int boot_progress_prepare_scanout(void) {{return 1;}}
 extern "C" void boot_progress_cancel_scanout(void) {{}}
 extern "C" void boot_progress_stage(const char *) {{}}

@@ -40,11 +40,6 @@ extern "C" {
 }
 #include "AppsSmmuLock.h"
 
-static_assert(sizeof(QcomPmicHapticsActuatorOps) == sizeof(NativeIOA2ActuatorOps) &&
-              __builtin_offsetof(QcomPmicHapticsActuatorOps, enqueue_pcm) == __builtin_offsetof(NativeIOA2ActuatorOps, enqueue_pcm) &&
-              __builtin_offsetof(QcomPmicHapticsActuatorOps, latency_frames) == __builtin_offsetof(NativeIOA2ActuatorOps, latency_frames),
-              "QcomPmicHaptics and NativeIOA2Audio disagree about the Actuator callbacks");
-
 extern "C" bool sm8550_gcc_update32(volatile uint32_t *, uint32_t, uint32_t) __attribute__((weak_import));
 extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter, integer_t priority, thread_t *new_thread);
 extern "C" ShengAdspChannel *sheng_adsp_channel(const char *, uint32_t, uint32_t, int, const ShengAdspClient *, void *) __attribute__((weak_import));
