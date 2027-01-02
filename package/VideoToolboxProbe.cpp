@@ -7,6 +7,7 @@
 #include <IOKit/IOUserClient.h>
 #include <libkern/c++/OSIterator.h>
 #include <string.h>
+#include "AppleVideo.h"
 
 extern "C" int vt_paravirt_attach(void);
 /* 1 attached, -1 failed, 0 not reached */
@@ -43,9 +44,11 @@ static bool grantVideoToolboxSandbox(void)
 /* Called by VideoProbe.cpp once the iris platform is ready. */
 extern "C" void qcom_iris_video_publish(void)
 {
+    /* The native codecs (iris-apple-video) first: the paravirtualized ones ask whether these serve a process. */
+    const int native = qcom_iris_apple_video_attach();
     const int rc = vt_paravirt_attach();
     const bool granted = !rc ? grantVideoToolboxSandbox() : false;
     native_vtpv_stats[0] = rc ? -1 : 1;
     native_vtpv_stats[1] = granted ? 1 : 0;
-    printf("[fuxi-video] vtpv attach rc=%d grant=%d\n", rc, granted ? 1 : 0);
+    printf("[fuxi-video] vtpv attach rc=%d grant=%d native rc=%d\n", rc, granted ? 1 : 0, native);
 }

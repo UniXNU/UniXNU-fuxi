@@ -661,11 +661,13 @@ def main():
         '-I', plat, '-I', ROOT / 'kits/ArmSmmu4K',
     ]
     for src in (pkg / 'FuxiMmRails.cpp', pkg / 'VideoProbe.cpp', pkg / 'VideoToolboxProbe.cpp',
-                iris_dir / 'kernel/IrisMedia.cpp', iris_dir / 'kernel/VtHost.cpp', iris_dir / 'kernel/VtParavirt.cpp'):
+                iris_dir / 'kernel/IrisMedia.cpp', iris_dir / 'kernel/VtHost.cpp', iris_dir / 'kernel/VtParavirt.cpp',
+                iris_dir / 'kernel/AppleVideo.cpp'):
         compile_from_record(cxx_rec, src, OUT / (src.stem + '.o'), extra=iris_inc, is_cpp=True)
     strip_mod_init(llvm, OUT / 'VtParavirt.o', OUT / 'VtParavirt.late.o', 'VtParavirt.cpp')
+    strip_mod_init(llvm, OUT / 'AppleVideo.o', OUT / 'AppleVideo.late.o', 'AppleVideo.cpp')
     video_objects += [OUT / 'FuxiMmRails.o', OUT / 'VideoProbe.o', OUT / 'VideoToolboxProbe.o', OUT / 'IrisMedia.o',
-                      OUT / 'VtHost.o', OUT / 'VtParavirt.late.o']
+                      OUT / 'VtHost.o', OUT / 'VtParavirt.late.o', OUT / 'AppleVideo.late.o']
 
     # M2M scaler service (m2m=1): AppleM2ScalerCSCDriver's interface over the A740 (package/M2mShaders.h from scripts/m2m/).
     m2m_object = OUT / 'M2mScaler.o'
