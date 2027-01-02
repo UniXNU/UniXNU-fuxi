@@ -67,6 +67,9 @@ amfi-only-platform-code = 1
 [adt.product.u32]
 "artwork-device-subtype" = 2622
 "artwork-scale-factor" = 3
+# MobileGestalt FrontCameraRotationForISP, from which CMCapture turns the front camera's pictures: how the sensor sits, in degrees from
+# the landscape mounting of earlier iPhones. OV32C: sensor-position-roll 270 (fuxi device tree, rear cameras 90), half a turn from it.
+"front-cam-rotation-isp" = 180
 
 [adt.product.bytes]
 "product-id" = "17af4e7fd5db10aeff272d7e6f43e9e8cb96c1ad"

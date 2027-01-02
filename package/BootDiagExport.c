@@ -466,21 +466,6 @@ SYSCTL_PROC(_hw, OID_AUTO, fuxi_video,
             CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
             unixnu_fuxi_video, "A", d_fuxi_video);
 
-extern volatile uint32_t vt_host_drain_end __attribute__((weak_import));   // QcomIris kernel/IrisMedia.cpp
-static int unixnu_vt_drain SYSCTL_HANDLER_ARGS {
-#pragma unused(oidp, arg1, arg2)
-    if (!&vt_host_drain_end) return ENOTSUP;
-    int value = (int)vt_host_drain_end;
-    const int error = sysctl_handle_int(oidp, &value, 0, req);
-    if (error || !req->newptr) return error;
-    const int auth = unixnu_require_root(req);
-    if (auth) return auth;
-    vt_host_drain_end = (uint32_t)value;
-    return 0;
-}
-static const char d_vt_drain[] BDE_DC = "When a drained encoder is resumed: 0 at once, 1 after the drain's answer, 2 that and with the next frame";
-SYSCTL_PROC(_kern, OID_AUTO, unixnu_vt_drain, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_vt_drain, "I", d_vt_drain);
-
 extern uint32_t qcom_qsh_gyro_status_text(char *out, uint32_t capacity) __attribute__((weak_import));   // QcomQshSensors
 extern volatile int32_t native_qrtr_stats[16] __attribute__((weak_import));                              // ShengQrtr.c
 
