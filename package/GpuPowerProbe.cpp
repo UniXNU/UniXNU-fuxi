@@ -1986,7 +1986,7 @@ void gpuTzInit() {
     for (unsigned i = 0; i < kWords; ++i) w[i] = 0;
     w[0] = SHENG_GPU_TOP;
     for (unsigned i = 0; i < SHENG_GPU_TOP; ++i) w[1 + i] = sheng_gpu_mhz[SHENG_GPU_TOP - i] * 1000000u;
-    if (table.publishForDevice(0, kWords * 4, true)) {native_gpu_tz[0] = 0x80000002u; return;}
+    if (table.publishForDevice(0, PAGE_SIZE, true)) {native_gpu_tz[0] = 0x80000002u; return;}
     // ARGS(2, RW, VAL)
     const ScmRes r = scmCall(kScmDcvs(kDcvsInitV2), 2 | (2u << 4), table.spans()[0].physical, kWords * 4, 0);
     native_gpu_tz[1] = uint32_t(r.a1);
